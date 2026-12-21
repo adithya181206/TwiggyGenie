@@ -104,6 +104,15 @@ async function fetchWithRetry(
         (res.status === 429 || res.status >= 500) &&
         attempt < maxRetries
       ) {
+        if (res.status === 429) {
+          const cloneText = await res.clone().text().catch(() => "");
+          if (
+            cloneText.includes("insufficient_quota") ||
+            cloneText.includes("credit_balance_exhausted")
+          ) {
+            return res;
+          }
+        }
         const retryAfterHeader = res.headers.get("retry-after");
         const retryAfterMs = retryAfterHeader
           ? Number(retryAfterHeader) * 1000
