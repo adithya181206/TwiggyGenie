@@ -1,0 +1,658 @@
+import { useEffect, useState } from "react";
+import {
+  LogOut,
+  MessageSquare,
+  Package,
+  Plug,
+  ShoppingBag,
+  Sparkles,
+  Store,
+  User as UserIcon,
+} from "lucide-react";
+import { AuthView } from "./components/AuthView.tsx";
+import { CartPanel } from "./components/CartDrawer.tsx";
+import { ChatView } from "./components/ChatView.tsx";
+import { ConnectMcpView } from "./components/ConnectMcpView.tsx";
+import { OrdersView } from "./components/OrdersView.tsx";
+import { ProfileModal } from "./components/ProfileModal.tsx";
+import { RestaurantsView } from "./components/RestaurantsView.tsx";
+import { api, ApiError, getApiUrl, streamGenieChat } from "./lib/api.ts";
+import type {
+  CartView,
+  ChatMessageItem,
+  OrderPreview,
+  OrderView,
+  UserContext,
+} from "./types.ts";
+
+type TabId = "chat" | "restaurants" | "orders" | "mcp";
+
+const TOKEN_STORAGE_KEY = "twiggy_genie_token";
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(() =>
+    localStorage.getItem(TOKEN_STORAGE_KEY)
+  );
+  const [user, setUser] = useState<UserContext | null>(null);
+  const [booting, setBooting] = useState(Boolean(token));
+  const [tab, setTab] = useState<TabId>("chat");
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+
+  const [cart, setCart] = useState<CartView | null>(null);
+  const [cartBusy, setCartBusy] = useState(false);
+
+  const [orders, setOrders] = useState<OrderView[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [sendingChat, setSendingChat] = useState(false);
+  const [activeToolName, setActiveToolName] = useState<string | null>(null);
+  const [hinglishMode, setHinglishMode] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+
+  const loadOrders = async (tok: string) => {
+    setOrdersLoading(true);
+    setOrdersError(null);
+    try {
+      const res = await api.listOrders(tok);
+      setOrders(res.orders);
+    } catch (err) {
+      setOrdersError(
+        err instanceof ApiError ? err.message : "Failed to load orders."
+      );
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!token) {
+      setBooting(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const [u, c, o] = await Promise.all([
+          api.getProfile(token),
+          api.getCart(token),
+          api.listOrders(token),
+        ]);
+        if (!cancelled) {
+          setUser(u);
+          setCart(c);
+          setOrders(o.orders);
+        }
+      } catch {
+        if (!cancelled) {
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
+          setToken(null);
+          setUser(null);
+        }
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Live SSE order status updates pushed to both Orders tab and Chat
+  useEffect(() => {
+    if (!token || !user) return;
+    const url = getApiUrl(
+      `/api/orders/stream?token=${encodeURIComponent(token)}`
+    );
+    const es = new EventSource(url);
+
+    es.addEventListener("order_update", (ev) => {
+      try {
+        const payload = JSON.parse((ev as MessageEvent).data) as {
+          orderId: string;
+          orderNumber: string;
+          status: OrderView["status"];
+          note: string;
+        };
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.order_id === payload.orderId
+              ? { ...o, status: payload.status }
+              : o
+          )
+        );
+        void api.listOrders(token).then((r) => setOrders(r.orders)).catch(() => {});
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `sys-${Date.now()}-${Math.random()}`,
+            role: "system",
+            content: `Order ${payload.orderNumber} update: ${payload.status.replace(/_/g, " ")} — ${payload.note}`,
+          },
+        ]);
+      } catch {
+        // ignore parse errors
+      }
+    });
+
+    return () => {
+      es.close();
+    };
+  }, [token, user]);
+
+  const handleAuth = (newToken: string, newUser: UserContext) => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
+    setToken(newToken);
+    setUser(newUser);
+    setMessages([]);
+    void api.getCart(newToken).then(setCart).catch(() => {});
+    void loadOrders(newToken);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    setToken(null);
+    setUser(null);
+    setCart(null);
+    setOrders([]);
+    setMessages([]);
+  };
+
+  const handleSendMessage = async (text: string) => {
+    if (!token || sendingChat) return;
+    setGlobalError(null);
+    const userMsgId = `user-${Date.now()}`;
+    const assistantMsgId = `asst-${Date.now()}`;
+
+    const historyPayload = messages
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      }));
+
+    setMessages((prev) => [
+      ...prev,
+      { id: userMsgId, role: "user", content: text },
+      {
+        id: assistantMsgId,
+        role: "assistant",
+        content: "",
+        toolTrace: [],
+        streaming: true,
+      },
+    ]);
+    setSendingChat(true);
+    setActiveToolName(null);
+
+    try {
+      await streamGenieChat(
+        token,
+        {
+          message: text,
+          history: historyPayload,
+          hinglishMode,
+        },
+        {
+          onToolStart(ev) {
+            setActiveToolName(ev.name);
+          },
+          onToolResult(entry) {
+            setActiveToolName(null);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, toolTrace: [...(m.toolTrace ?? []), entry] }
+                  : m
+              )
+            );
+          },
+          onCart(nextCart) {
+            setCart(nextCart);
+          },
+          onPreview(preview) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId ? { ...m, preview } : m
+              )
+            );
+          },
+          onOrder(order) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId ? { ...m, order } : m
+              )
+            );
+            void loadOrders(token);
+          },
+          onTextDelta(delta) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, content: m.content + delta }
+                  : m
+              )
+            );
+          },
+          onDone(result) {
+            setCart(result.cart);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: result.reply,
+                      toolTrace: result.toolTrace,
+                      preview: result.preview,
+                      order: result.order,
+                      streaming: false,
+                    }
+                  : m
+              )
+            );
+          },
+          onError(message) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: `Error: ${message}`,
+                      streaming: false,
+                    }
+                  : m
+              )
+            );
+          },
+        }
+      );
+    } catch (err) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                content:
+                  err instanceof Error
+                    ? `Sorry, something went wrong: ${err.message}`
+                    : "Failed to reach Genie.",
+                streaming: false,
+              }
+            : m
+        )
+      );
+    } finally {
+      setSendingChat(false);
+      setActiveToolName(null);
+    }
+  };
+
+  const handleAddToCart = async (dishId: string, replaceRestaurant = false) => {
+    if (!token) return;
+    setCartBusy(true);
+    setGlobalError(null);
+    try {
+      const updated = await api.addToCart(token, {
+        dish_id: dishId,
+        quantity: 1,
+        mode: "add",
+        replace_restaurant: replaceRestaurant,
+      });
+      setCart(updated);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "RESTAURANT_CONFLICT") {
+        throw err;
+      }
+      setGlobalError(
+        err instanceof ApiError ? err.message : "Failed to update cart."
+      );
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  const handleUpdateCartQty = async (dishId: string, quantity: number) => {
+    if (!token) return;
+    setCartBusy(true);
+    setGlobalError(null);
+    try {
+      const updated = await api.addToCart(token, {
+        dish_id: dishId,
+        quantity: Math.max(0, quantity),
+        mode: "set",
+      });
+      setCart(updated);
+    } catch (err) {
+      setGlobalError(
+        err instanceof ApiError ? err.message : "Failed to update quantity."
+      );
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  const handleClearCart = async () => {
+    if (!token) return;
+    setCartBusy(true);
+    try {
+      const cleared = await api.clearCart(token);
+      setCart(cleared);
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  const handlePreviewFromUi = async (): Promise<OrderPreview | null> => {
+    if (!token) return null;
+    setCartBusy(true);
+    setGlobalError(null);
+    try {
+      const preview = await api.previewOrder(token);
+      setTab("chat");
+      setMobileCartOpen(false);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `prev-${Date.now()}`,
+          role: "assistant",
+          content: `Here is your order preview from ${preview.restaurant.name}. Please confirm to place the order.`,
+          preview,
+        },
+      ]);
+      return preview;
+    } catch (err) {
+      setGlobalError(
+        err instanceof ApiError ? err.message : "Could not preview order."
+      );
+      return null;
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  const handleConfirmPreview = async (
+    confirmationId: string,
+    extraApproval: boolean
+  ) => {
+    if (!token) return;
+    setCartBusy(true);
+    setGlobalError(null);
+    try {
+      const order = await api.placeOrder(token, confirmationId, extraApproval);
+      const updatedCart = await api.getCart(token);
+      setCart(updatedCart);
+      await loadOrders(token);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ord-${Date.now()}`,
+          role: "assistant",
+          content: `Order ${order.order_number} placed! Estimated delivery in ${order.eta_minutes} minutes.`,
+          order,
+        },
+      ]);
+    } catch (err) {
+      setGlobalError(
+        err instanceof ApiError ? err.message : "Could not place order."
+      );
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: string) => {
+    if (!token) return;
+    try {
+      await api.cancelOrder(token, orderId);
+      await loadOrders(token);
+    } catch (err) {
+      setGlobalError(
+        err instanceof ApiError ? err.message : "Could not cancel order."
+      );
+    }
+  };
+
+  if (booting) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-orange-50/40 text-sm text-slate-600">
+        Loading Twiggy Genie...
+      </div>
+    );
+  }
+
+  if (!token || !user) {
+    return <AuthView onAuth={handleAuth} />;
+  }
+
+  const cartItemCount =
+    cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+
+  return (
+    <div className="h-screen flex flex-col bg-[#fffbf7]">
+      <header className="bg-white border-b border-orange-100 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-orange-500 text-white flex items-center justify-center shadow-xs">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-base font-bold text-slate-900 leading-tight">
+              Twiggy Genie
+            </h1>
+            <p className="text-[11px] text-slate-500">
+              {user.defaultAddress.city} ·{" "}
+              <span className="uppercase font-semibold text-orange-600">
+                {user.profile.diet}
+              </span>
+              {user.profile.allergens.length > 0 &&
+                ` · No ${user.profile.allergens.join(", ")}`}
+            </p>
+          </div>
+        </div>
+
+        <nav className="hidden md:flex items-center gap-1 bg-orange-50/80 p-1 rounded-xl">
+          {(
+            [
+              ["chat", "Genie Chat", MessageSquare],
+              ["restaurants", "Restaurants", Store],
+              ["orders", `Orders (${orders.length})`, Package],
+              ["mcp", "Connect MCP", Plug],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                tab === id
+                  ? "bg-white text-orange-600 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileCartOpen(true)}
+            className="lg:hidden relative px-2.5 py-1.5 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <ShoppingBag className="w-4 h-4" />
+            <span>{cartItemCount}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            className="px-2.5 py-1.5 rounded-xl border border-slate-200 hover:border-orange-300 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+          >
+            <UserIcon className="w-3.5 h-3.5 text-orange-500" />
+            <span className="hidden sm:inline">{user.user.name}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="p-2 rounded-xl border border-slate-200 hover:bg-red-50 hover:text-red-600 text-slate-500 cursor-pointer"
+            title="Sign out"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Nav */}
+      <div className="md:hidden flex items-center justify-around bg-white border-b border-orange-100 py-1.5 px-2 shrink-0">
+        {(
+          [
+            ["chat", "Chat", MessageSquare],
+            ["restaurants", "Browse", Store],
+            ["orders", "Orders", Package],
+            ["mcp", "MCP", Plug],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+              tab === id ? "bg-orange-100 text-orange-700" : "text-slate-600"
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {globalError && (
+        <div className="bg-red-50 border-b border-red-200 px-4 py-2 text-xs text-red-700 flex items-center justify-between">
+          <span>{globalError}</span>
+          <button
+            type="button"
+            onClick={() => setGlobalError(null)}
+            className="font-bold underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 flex">
+        <main className="flex-1 min-w-0 p-3 sm:p-4 overflow-y-auto">
+          {tab === "chat" && (
+            <div className="h-full max-w-4xl mx-auto">
+              <ChatView
+                messages={messages}
+                sending={sendingChat}
+                activeToolName={activeToolName}
+                hinglishMode={hinglishMode}
+                onToggleHinglish={() => setHinglishMode((v) => !v)}
+                onSendMessage={handleSendMessage}
+                onQuickAddDish={async (dishId) => {
+                  try {
+                    await handleAddToCart(dishId);
+                  } catch (err) {
+                    if (
+                      err instanceof ApiError &&
+                      err.code === "RESTAURANT_CONFLICT"
+                    ) {
+                      if (
+                        window.confirm(
+                          `${err.message}\n\nReplace cart with this restaurant?`
+                        )
+                      ) {
+                        await handleAddToCart(dishId, true);
+                      }
+                    }
+                  }
+                }}
+                onConfirmPreview={handleConfirmPreview}
+                onCancelPreview={(msgId) => {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === msgId ? { ...m, preview: null } : m
+                    )
+                  );
+                }}
+                onRepreview={handlePreviewFromUi}
+                busyAction={cartBusy}
+              />
+            </div>
+          )}
+
+          {tab === "restaurants" && (
+            <div className="max-w-5xl mx-auto">
+              <RestaurantsView token={token} onAddToCart={handleAddToCart} />
+            </div>
+          )}
+
+          {tab === "orders" && (
+            <div className="max-w-4xl mx-auto">
+              <OrdersView
+                orders={orders}
+                loading={ordersLoading}
+                error={ordersError}
+                onCancelOrder={handleCancelOrder}
+                onRefresh={() => loadOrders(token)}
+              />
+            </div>
+          )}
+
+          {tab === "mcp" && (
+            <div className="max-w-4xl mx-auto">
+              <ConnectMcpView token={token} />
+            </div>
+          )}
+        </main>
+
+        {/* Desktop Live Cart Sidebar */}
+        <aside className="hidden lg:block w-80 xl:w-96 shrink-0 h-full">
+          <CartPanel
+            cart={cart}
+            loading={cartBusy}
+            onUpdateQty={handleUpdateCartQty}
+            onClear={handleClearCart}
+            onPreview={async () => {
+              await handlePreviewFromUi();
+            }}
+          />
+        </aside>
+      </div>
+
+      {/* Mobile Cart Drawer */}
+      {mobileCartOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 bg-slate-900/40 flex justify-end">
+          <div className="w-80 max-w-full h-full">
+            <CartPanel
+              cart={cart}
+              loading={cartBusy}
+              onUpdateQty={handleUpdateCartQty}
+              onClear={handleClearCart}
+              onPreview={async () => {
+                await handlePreviewFromUi();
+              }}
+              onCloseMobile={() => setMobileCartOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {profileOpen && (
+        <ProfileModal
+          token={token}
+          user={user}
+          onClose={() => setProfileOpen(false)}
+          onUpdated={setUser}
+        />
+      )}
+    </div>
+  );
+}
