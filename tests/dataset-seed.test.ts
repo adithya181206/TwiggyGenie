@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadAndValidateDataset, VALID_CITIES } from "../src/db/seed.js";
+import { loadAndValidateDataset, VALID_CITIES } from "../src/db/dataset.js";
 
 describe("Dataset validation", () => {
   it("loads and validates all 120 restaurants and 3,000 dishes with expected distributions", () => {

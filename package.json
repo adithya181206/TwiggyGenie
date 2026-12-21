@@ -8,14 +8,20 @@
     "build": "tsc -p tsconfig.json && npm --prefix web run build",
     "build:server": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "migrate": "tsx src/db/migrate.ts",
-    "seed": "tsx src/db/seed.ts",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "seed": "tsx prisma/seed.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "eval": "tsx evals/run.ts"
   },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.0",
+    "@prisma/client": "^6.19.3",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
@@ -34,6 +40,7 @@
     "@types/node": "^22.13.5",
     "@types/pg": "^8.11.11",
     "@types/supertest": "^6.0.2",
+    "prisma": "^6.19.3",
     "supertest": "^7.0.0",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",

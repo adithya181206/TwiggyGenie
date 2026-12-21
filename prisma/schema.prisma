@@ -1,0 +1,217 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String   @default("Guest")
+  isEval       Boolean  @default(false) @map("is_eval")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  profile       Profile?
+  addresses     Address[]
+  cart          Cart?
+  confirmations Confirmation[]
+  orders        Order[]
+
+  @@map("users")
+}
+
+model Profile {
+  userId        String   @id @map("user_id") @db.Uuid
+  diet          String   @default("nonveg")
+  allergens     String[] @default([])
+  defaultBudget Int?     @map("default_budget")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+model Address {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  label       String   @default("Home")
+  city        String
+  addressLine String   @map("address_line")
+  lat         Float
+  lng         Float
+  isDefault   Boolean  @default(true) @map("is_default")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_addresses_user_id")
+  @@map("addresses")
+}
+
+model Restaurant {
+  id          String  @id
+  name        String
+  city        String
+  cuisine     String
+  description String
+  lat         Float
+  lng         Float
+  rating      Float
+  openHours   String  @map("open_hours")
+  isOpen      Boolean @map("is_open")
+  priceBand   Int     @map("price_band")
+
+  dishes        Dish[]
+  carts         Cart[]
+  confirmations Confirmation[]
+  orders        Order[]
+
+  @@index([city], map: "idx_restaurants_city")
+  @@index([cuisine], map: "idx_restaurants_cuisine")
+  @@index([isOpen], map: "idx_restaurants_is_open")
+  @@map("restaurants")
+}
+
+model Dish {
+  id             String   @id
+  restaurantId   String   @map("restaurant_id")
+  name           String
+  vegType        String   @map("veg_type")
+  jainFriendly   Boolean  @map("jain_friendly")
+  spiceLevel     Int      @map("spice_level")
+  allergens      String[] @default([])
+  allergensKnown Boolean  @default(true) @map("allergens_known")
+  price          Int
+  prepMinutes    Int      @map("prep_minutes")
+  rating         Float
+
+  restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([restaurantId], map: "idx_dishes_restaurant_id")
+  @@index([vegType], map: "idx_dishes_veg_type")
+  @@index([price], map: "idx_dishes_price")
+  @@index([spiceLevel], map: "idx_dishes_spice_level")
+  @@map("dishes")
+}
+
+model Cart {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String   @unique @map("user_id") @db.Uuid
+  restaurantId     String?  @map("restaurant_id")
+  version          Int      @default(1)
+  sessionAllergens String[] @default([]) @map("session_allergens")
+  sessionMaxTotal  Int?     @map("session_max_total")
+  sessionDiet      String?  @map("session_diet")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant    Restaurant?    @relation(fields: [restaurantId], references: [id])
+  items         CartItem[]
+  confirmations Confirmation[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  cartId    String @map("cart_id") @db.Uuid
+  dishId    String @map("dish_id")
+  quantity  Int
+  unitPrice Int    @map("unit_price")
+
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  dish Dish @relation(fields: [dishId], references: [id])
+
+  @@unique([cartId, dishId])
+  @@index([cartId], map: "idx_cart_items_cart_id")
+  @@map("cart_items")
+}
+
+model Confirmation {
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                   String    @map("user_id") @db.Uuid
+  cartId                   String    @map("cart_id") @db.Uuid
+  cartVersion              Int       @map("cart_version")
+  restaurantId             String    @map("restaurant_id")
+  itemsSnapshot            Json      @map("items_snapshot")
+  totalAmount              Int       @map("total_amount")
+  etaMinutes               Int       @map("eta_minutes")
+  needsExtraApproval       Boolean   @default(false) @map("needs_extra_approval")
+  reasons                  String[]  @default([])
+  source                   String    @default("mcp")
+  userApprovedAfterPreview Boolean   @default(false) @map("user_approved_after_preview")
+  expiresAt                DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt                   DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cart       Cart       @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id])
+  order      Order?
+
+  @@index([userId, id], map: "idx_confirmations_user_id")
+  @@map("confirmations")
+}
+
+model Order {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderNumber      String    @unique @map("order_number")
+  userId           String    @map("user_id") @db.Uuid
+  restaurantId     String    @map("restaurant_id")
+  confirmationId   String    @unique @map("confirmation_id") @db.Uuid
+  addressSnapshot  Json      @map("address_snapshot")
+  status           String
+  totalAmount      Int       @map("total_amount")
+  etaMinutes       Int       @map("eta_minutes")
+  nextTransitionAt DateTime? @map("next_transition_at") @db.Timestamptz(6)
+  cancelledAt      DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  deliveredAt      DateTime? @map("delivered_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant   @relation(fields: [restaurantId], references: [id])
+  confirmation Confirmation @relation(fields: [confirmationId], references: [id])
+  items        OrderItem[]
+  events       OrderEvent[]
+
+  @@index([userId, createdAt(sort: Desc)], map: "idx_orders_user_created")
+  @@index([status, nextTransitionAt], map: "idx_orders_status_transition")
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId   String @map("order_id") @db.Uuid
+  dishId    String @map("dish_id")
+  dishName  String @map("dish_name")
+  quantity  Int
+  unitPrice Int    @map("unit_price")
+  lineTotal Int    @map("line_total")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  dish  Dish  @relation(fields: [dishId], references: [id])
+
+  @@index([orderId], map: "idx_order_items_order_id")
+  @@map("order_items")
+}
+
+model OrderEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  status    String
+  note      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt(sort: Asc)], map: "idx_order_events_order_id")
+  @@map("order_events")
+}
