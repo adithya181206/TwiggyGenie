@@ -20,6 +20,7 @@ model User {
   cart          Cart?
   confirmations Confirmation[]
   orders        Order[]
+  groupSessions GroupSession[]
 
   @@map("users")
 }
@@ -70,6 +71,7 @@ model Restaurant {
   carts         Cart[]
   confirmations Confirmation[]
   orders        Order[]
+  groupSessions GroupSession[]
 
   @@index([city], map: "idx_restaurants_city")
   @@index([cuisine], map: "idx_restaurants_cuisine")
@@ -93,6 +95,7 @@ model Dish {
   restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   cartItems  CartItem[]
   orderItems OrderItem[]
+  groupItems GroupItem[]
 
   @@index([restaurantId], map: "idx_dishes_restaurant_id")
   @@index([vegType], map: "idx_dishes_veg_type")
@@ -214,4 +217,55 @@ model OrderEvent {
 
   @@index([orderId, createdAt(sort: Asc)], map: "idx_order_events_order_id")
   @@map("order_events")
+}
+
+model GroupSession {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shareCode    String   @unique @map("share_code")
+  title        String   @default("Group Order")
+  ownerUserId  String   @map("owner_user_id") @db.Uuid
+  restaurantId String?  @map("restaurant_id")
+  status       String   @default("OPEN")
+  orderId      String?  @map("order_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner        User               @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant?        @relation(fields: [restaurantId], references: [id])
+  participants GroupParticipant[]
+  items        GroupItem[]
+
+  @@index([ownerUserId], map: "idx_group_sessions_owner")
+  @@map("group_sessions")
+}
+
+model GroupParticipant {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  groupId     String   @map("group_id") @db.Uuid
+  displayName String   @map("display_name")
+  diet        String   @default("nonveg")
+  allergens   String[] @default([])
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group GroupSession @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  items GroupItem[]
+
+  @@index([groupId], map: "idx_group_participants_group")
+  @@map("group_participants")
+}
+
+model GroupItem {
+  id            String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  groupId       String @map("group_id") @db.Uuid
+  participantId String @map("participant_id") @db.Uuid
+  dishId        String @map("dish_id")
+  quantity      Int
+  unitPrice     Int    @map("unit_price")
+
+  group       GroupSession     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  participant GroupParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  dish        Dish             @relation(fields: [dishId], references: [id])
+
+  @@unique([groupId, participantId, dishId])
+  @@index([groupId], map: "idx_group_items_group")
+  @@map("group_items")
 }

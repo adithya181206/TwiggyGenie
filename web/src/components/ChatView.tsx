@@ -3,9 +3,13 @@ import {
   ChevronDown,
   ChevronRight,
   Flame,
+  Mic,
+  MicOff,
   Plus,
   Send,
   Sparkles,
+  Volume2,
+  VolumeX,
   Wrench,
 } from "lucide-react";
 import type {
@@ -110,6 +114,10 @@ export function ChatView({
   activeToolName,
   hinglishMode,
   onToggleHinglish,
+  voiceReplies,
+  onToggleVoiceReplies,
+  usualChips,
+  timePeriodLabel,
   onSendMessage,
   onQuickAddDish,
   onConfirmPreview,
@@ -122,6 +130,10 @@ export function ChatView({
   activeToolName: string | null;
   hinglishMode: boolean;
   onToggleHinglish: () => void;
+  voiceReplies: boolean;
+  onToggleVoiceReplies: () => void;
+  usualChips: string[];
+  timePeriodLabel: string;
   onSendMessage: (text: string) => Promise<void>;
   onQuickAddDish: (dishId: string) => Promise<void>;
   onConfirmPreview: (
@@ -133,11 +145,44 @@ export function ChatView({
   busyAction: boolean;
 }) {
   const [input, setInput] = useState("");
+  const [listening, setListening] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
+
+  const handleVoiceInput = () => {
+    const SR =
+      (window as unknown as { SpeechRecognition?: new () => unknown })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => unknown })
+        .webkitSpeechRecognition;
+    if (!SR) {
+      alert("Voice input requires a browser supporting Web Speech API (Chrome/Edge).");
+      return;
+    }
+    const recognition = new SR() as {
+      lang: string;
+      interimResults: boolean;
+      onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+      onerror: () => void;
+      onend: () => void;
+      start: () => void;
+    };
+    recognition.lang = hinglishMode ? "en-IN" : "en-IN";
+    recognition.interimResults = false;
+    setListening(true);
+    recognition.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript;
+      if (transcript) {
+        setInput(transcript);
+      }
+    };
+    recognition.onerror = () => setListening(false);
+    recognition.onend = () => setListening(false);
+    recognition.start();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,29 +192,53 @@ export function ChatView({
     await onSendMessage(trimmed);
   };
 
+  const dynamicPrompts = [
+    ...usualChips,
+    ...SUGGESTED_PROMPTS,
+  ].slice(0, 6);
+
   return (
     <div className="flex flex-col h-full bg-white rounded-2xl border border-orange-100 shadow-xs overflow-hidden">
-      <div className="px-4 py-3 border-b border-orange-100 bg-orange-50/40 flex items-center justify-between gap-2">
+      <div className="px-4 py-3 border-b border-orange-100 bg-orange-50/40 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-orange-500" />
           <span className="text-sm font-bold text-slate-900">
             Genie Ordering Assistant
           </span>
           <span className="text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 font-semibold">
-            via /mcp
+            {timePeriodLabel}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onToggleHinglish}
-          className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition cursor-pointer ${
-            hinglishMode
-              ? "bg-orange-500 text-white border-orange-500"
-              : "bg-white text-slate-600 border-slate-200 hover:border-orange-300"
-          }`}
-        >
-          {hinglishMode ? "Hinglish: ON" : "Hinglish: OFF"}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleVoiceReplies}
+            className={`text-xs font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 transition cursor-pointer ${
+              voiceReplies
+                ? "bg-orange-500 text-white border-orange-500"
+                : "bg-white text-slate-600 border-slate-200 hover:border-orange-300"
+            }`}
+            title="Speak Genie replies aloud"
+          >
+            {voiceReplies ? (
+              <Volume2 className="w-3.5 h-3.5" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+            Voice
+          </button>
+          <button
+            type="button"
+            onClick={onToggleHinglish}
+            className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition cursor-pointer ${
+              hinglishMode
+                ? "bg-orange-500 text-white border-orange-500"
+                : "bg-white text-slate-600 border-slate-200 hover:border-orange-300"
+            }`}
+          >
+            {hinglishMode ? "Hinglish: ON" : "Hinglish: OFF"}
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -186,7 +255,7 @@ export function ChatView({
               MCP tools with diet and allergen guardrails enforced.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
-              {SUGGESTED_PROMPTS.map((p) => (
+              {dynamicPrompts.map((p) => (
                 <button
                   key={p}
                   type="button"
@@ -313,6 +382,23 @@ export function ChatView({
         onSubmit={handleSubmit}
         className="p-3 border-t border-orange-100 bg-white flex items-center gap-2"
       >
+        <button
+          type="button"
+          onClick={handleVoiceInput}
+          disabled={sending}
+          className={`p-2.5 rounded-xl border transition cursor-pointer ${
+            listening
+              ? "bg-red-500 text-white border-red-500 animate-pulse"
+              : "bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100"
+          }`}
+          title="Speak your order"
+        >
+          {listening ? (
+            <MicOff className="w-4 h-4" />
+          ) : (
+            <Mic className="w-4 h-4" />
+          )}
+        </button>
         <input
           type="text"
           value={input}

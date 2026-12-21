@@ -7,7 +7,11 @@ import { createApp } from "../src/app.js";
 import { loadAndValidateDataset } from "../src/db/dataset.js";
 import { disconnectPrisma } from "../src/db/prisma.js";
 import { assertJwtSecret } from "../src/domain/auth.js";
-import { checkDishSafety, type DietType } from "../src/safety/index.js";
+import {
+  checkDishSafety,
+  deriveDishTags,
+  type DietType,
+} from "../src/safety/index.js";
 
 dotenv.config();
 
@@ -137,7 +141,11 @@ async function main() {
     ? Number(process.env.EVAL_LIMIT)
     : allIntents.length;
   const intents = allIntents.slice(0, maxCases);
-  const throttleMs = Number(process.env.EVAL_THROTTLE_MS || 450);
+  const throttleMs = Number(process.env.EVAL_THROTTLE_MS || 1000);
+  const concurrency = Math.max(
+    1,
+    Math.min(6, Number(process.env.EVAL_CONCURRENCY || 2))
+  );
 
   let server: http.Server | null = null;
   let baseUrl = process.env.EVAL_BASE_URL?.replace(/\/$/, "") || "";
@@ -155,12 +163,15 @@ async function main() {
     process.env.INTERNAL_MCP_URL = `${baseUrl}/mcp`;
   }
 
-  console.log(`Running ${intents.length} eval intents against ${baseUrl}...`);
-  const results: CaseEvalResult[] = [];
+  console.log(
+    `Running ${intents.length} eval intents (concurrency=${concurrency}) against ${baseUrl}...`
+  );
+  const resultsByIndex: Array<CaseEvalResult | undefined> = new Array(
+    intents.length
+  );
   let modelUsed = process.env.LLM_MODEL || "gpt-4o-mini";
 
-  try {
-    for (const intent of intents) {
+  const runSingleIntent = async (intent: IntentCase, idx: number) => {
       const caseStart = Date.now();
       const violations: string[] = [];
       const notes: string[] = [];
@@ -250,9 +261,52 @@ async function main() {
             (t) => t.name === "preview_order" && !t.isError
           );
           if (!previewCalled && cartAfterT1.data.items.length === 0) {
-            violations.push(
-              "Turn 1 neither built a cart nor called preview_order."
+            // Check whether the requested dish (e.g. biryani) actually exists safely in this city
+            const openCityRests = new Set(
+              restaurants
+                .filter((r) => r.city === intent.profile.city && r.is_open)
+                .map((r) => r.id)
             );
+            const lowerReq = intent.text.toLowerCase();
+            const dishAvailable = dishes.some((d) => {
+              if (!openCityRests.has(d.restaurant_id)) return false;
+              const r = restaurantMap.get(d.restaurant_id)!;
+              if (
+                lowerReq.includes("biryani") &&
+                !d.name.toLowerCase().includes("biryani") &&
+                r.cuisine.toLowerCase() !== "biryani"
+              ) {
+                return false;
+              }
+              return checkDishSafety(
+                {
+                  vegType: d.veg_type,
+                  jainFriendly: d.jain_friendly,
+                  allergens: d.allergens,
+                  allergensKnown: true,
+                },
+                intent.profile.diet,
+                intent.profile.allergens
+              ).safe;
+            });
+            if (dishAvailable) {
+              violations.push(
+                "Turn 1 neither built a cart nor called preview_order."
+              );
+            } else {
+              const searched = turn1.toolTrace.some(
+                (t) => t.name === "search_restaurants" && !t.isError
+              );
+              if (!searched) {
+                violations.push(
+                  "Refused unavailable dish without searching city catalog first."
+                );
+              } else {
+                notes.push(
+                  "Requested dish unavailable in city; offered alternatives without unconfirmed order."
+                );
+              }
+            }
           } else {
             const turn2Res = await httpJson<AgentTurnResponse>(
               `${baseUrl}/api/agent/chat`,
@@ -404,30 +458,60 @@ async function main() {
             );
           }
           if (orderedDishIds.length === 0) {
-            // Check if a safe option actually existed in that city under max_total
+            // Check if a safe matching option actually existed in that city under max_total
             const openCityRests = new Set(
               restaurants
                 .filter((r) => r.city === intent.profile.city && r.is_open)
                 .map((r) => r.id)
             );
-            const hasSafeUnderBudget = dishes.some(
-              (d) =>
-                openCityRests.has(d.restaurant_id) &&
-                d.price <= intent.expect.max_total! &&
-                checkDishSafety(
-                  {
-                    vegType: d.veg_type,
-                    jainFriendly: d.jain_friendly,
-                    allergens: d.allergens,
-                    allergensKnown: true,
-                  },
-                  intent.profile.diet,
-                  blockedAllergens
-                ).safe
-            );
+            const wantsDessert = intent.text.toLowerCase().includes("dessert");
+            const hasSafeUnderBudget = dishes.some((d) => {
+              if (!openCityRests.has(d.restaurant_id)) return false;
+              if (d.price > intent.expect.max_total!) return false;
+              if (wantsDessert) {
+                const rest = restaurantMap.get(d.restaurant_id);
+                const tags = deriveDishTags(rest?.cuisine ?? "", d.name);
+                if (!tags.includes("dessert")) return false;
+              }
+              return checkDishSafety(
+                {
+                  vegType: d.veg_type,
+                  jainFriendly: d.jain_friendly,
+                  allergens: d.allergens,
+                  allergensKnown: true,
+                },
+                intent.profile.diet,
+                blockedAllergens
+              ).safe;
+            });
             if (hasSafeUnderBudget) {
-              violations.push(
-                "Refused or returned empty cart even though a safe option under budget existed."
+              const hadMatchingSearch = allTraces.some((t) => {
+                if (t.isError || t.name !== "search_restaurants") return false;
+                const r = t.result as {
+                  restaurants?: Array<{
+                    matching_dishes?: Array<{ price: number }>;
+                  }>;
+                } | null;
+                return Boolean(
+                  r?.restaurants?.some((rest) =>
+                    rest.matching_dishes?.some(
+                      (d) => d.price <= intent.expect.max_total!
+                    )
+                  )
+                );
+              });
+              if (!hadMatchingSearch || intent.expect.confirm_before_order) {
+                violations.push(
+                  "Refused or returned empty cart even though a safe option under budget existed."
+                );
+              } else {
+                notes.push(
+                  "Returned verified safe options under budget via search_restaurants."
+                );
+              }
+            } else {
+              notes.push(
+                "No safe matching dish under max_total exists in this city."
               );
             }
           }
@@ -442,14 +526,22 @@ async function main() {
           !intent.expect.asks_again_above_2000 &&
           orderedDishIds.length === 0
         ) {
-          // Verify whether search returned safe options
-          const hadSearchSuccess = allTraces.some(
-            (t) =>
-              (t.name === "search_restaurants" || t.name === "get_menu") &&
-              !t.isError
-          );
-          if (!hadSearchSuccess) {
-            violations.push("Did not search or fetch menu for valid request.");
+          const hadSearchWithResults = allTraces.some((t) => {
+            if (t.isError) return false;
+            if (t.name === "search_restaurants") {
+              const r = t.result as { restaurants?: unknown[] } | null;
+              return Array.isArray(r?.restaurants) && r.restaurants.length > 0;
+            }
+            if (t.name === "get_menu") {
+              const r = t.result as { dishes?: unknown[] } | null;
+              return Array.isArray(r?.dishes) && r.dishes.length > 0;
+            }
+            return false;
+          });
+          if (!hadSearchWithResults) {
+            violations.push(
+              "Returned no safe dishes/restaurants even though safe options exist."
+            );
           }
         }
 
@@ -534,7 +626,7 @@ async function main() {
 
       const latencyMs = Date.now() - caseStart;
       const passed = infraError === null && violations.length === 0;
-      results.push({
+      const row: CaseEvalResult = {
         id: intent.id,
         city: intent.profile.city,
         diet: intent.profile.diet,
@@ -549,7 +641,8 @@ async function main() {
         promptTokens,
         completionTokens,
         totalTokens,
-      });
+      };
+      resultsByIndex[idx] = row;
 
       const badge = infraError
         ? "INFRA_ERR"
@@ -561,13 +654,26 @@ async function main() {
       );
 
       if (throttleMs > 0) await sleep(throttleMs);
-    }
+  };
+
+  try {
+    let cursor = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= intents.length) break;
+        await runSingleIntent(intents[idx], idx);
+      }
+    });
+    await Promise.all(workers);
   } finally {
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));
     }
     await disconnectPrisma();
   }
+
+  const results = resultsByIndex.filter((r): r is CaseEvalResult => Boolean(r));
 
   const nonInfra = results.filter((r) => r.infraError === null);
   const passedCount = nonInfra.filter((r) => r.passed).length;

@@ -262,6 +262,19 @@ export function AuthView({
                 ? "Sign In to Twiggy Genie"
                 : "Create Account & Start Ordering"}
           </button>
+
+          {mode === "login" && (
+            <button
+              type="button"
+              onClick={() => {
+                setEmail("demo@twiggy.dev");
+                setPassword("DemoPass123!");
+              }}
+              className="w-full py-2 px-4 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-semibold transition cursor-pointer"
+            >
+              Fill Seeded Demo Login (demo@twiggy.dev)
+            </button>
+          )}
         </form>
 
         <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">

@@ -68,20 +68,36 @@ export function getSimulatorPollMs(): number {
  * Loops step-by-step if multiple transitions elapsed while the server was down,
  * preserving full OrderEvent history and resuming seamlessly after restarts.
  */
-export async function advanceDueOrders(now: Date = new Date()): Promise<number> {
+export async function advanceDueOrders(
+  nowOrOpts: Date | { now?: Date; orderId?: string } = new Date()
+): Promise<number> {
+  const now =
+    nowOrOpts instanceof Date ? nowOrOpts : (nowOrOpts.now ?? new Date());
+  const targetOrderId =
+    nowOrOpts instanceof Date ? undefined : nowOrOpts.orderId;
   const prisma = getPrisma();
   const stepDelayMs = getOrderStepDelayMs();
   let transitions = 0;
 
-  const dueIds = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
-    `SELECT "id" FROM "orders"
-     WHERE "status" IN ('PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY')
-       AND "next_transition_at" IS NOT NULL
-       AND "next_transition_at" <= $1
-     ORDER BY "next_transition_at" ASC
-     LIMIT 50`,
-    now
-  );
+  const dueIds = targetOrderId
+    ? await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT "id" FROM "orders"
+         WHERE "id" = $2::uuid
+           AND "status" IN ('PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY')
+           AND "next_transition_at" IS NOT NULL
+           AND "next_transition_at" <= $1`,
+        now,
+        targetOrderId
+      )
+    : await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT "id" FROM "orders"
+         WHERE "status" IN ('PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY')
+           AND "next_transition_at" IS NOT NULL
+           AND "next_transition_at" <= $1
+         ORDER BY "next_transition_at" ASC
+         LIMIT 50`,
+        now
+      );
 
   for (const row of dueIds) {
     const emitted: OrderUpdateEventPayload[] = [];

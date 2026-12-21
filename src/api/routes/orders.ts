@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   cancelOrder,
+  getUsualOrders,
   listOrders,
   markGeniePreviewApproved,
   placeOrder,
@@ -67,6 +68,15 @@ ordersRouter.get("/", async (req: AuthenticatedRequest, res, next) => {
   try {
     const orders = await listOrders(req.auth!.userId);
     res.json({ orders });
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.get("/usual", async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const usuals = await getUsualOrders(req.auth!.userId);
+    res.json({ usuals });
   } catch (err) {
     next(err);
   }

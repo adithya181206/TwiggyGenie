@@ -129,11 +129,46 @@ function mapVegTypeToDiet(vegType?: "veg" | "egg" | "nonveg"): DietType | null {
   return "nonveg";
 }
 
+type RestaurantWithDishes = Prisma.RestaurantGetPayload<{
+  include: { dishes: true };
+}>;
+
+const cityCatalogCache = new Map<
+  string,
+  { expiresAt: number; data: RestaurantWithDishes[] }
+>();
+
+async function getRestaurantsByCity(
+  city: SupportedCity
+): Promise<RestaurantWithDishes[]> {
+  const ttlMs = process.env.VITEST ? 0 : 60_000;
+  const cached = cityCatalogCache.get(city);
+  if (ttlMs > 0 && cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const data = await getPrisma().restaurant.findMany({
+    where: { city },
+    include: {
+      dishes: {
+        orderBy: [{ rating: "desc" }, { price: "asc" }],
+      },
+    },
+  });
+
+  if (ttlMs > 0) {
+    cityCatalogCache.set(city, { expiresAt: Date.now() + ttlMs, data });
+  }
+  return data;
+}
+
 export async function searchRestaurants(userId: string, rawInput: unknown) {
   const input = SearchRestaurantsInputSchema.parse(rawInput ?? {});
   const prisma = getPrisma();
-  const ctx = await getUserContext(userId);
-  const cart = await prisma.cart.findUnique({ where: { userId } });
+  const [ctx, cart] = await Promise.all([
+    getUserContext(userId),
+    prisma.cart.findUnique({ where: { userId } }),
+  ]);
 
   const targetCity: SupportedCity = input.city ?? ctx.defaultAddress.city;
 
@@ -155,19 +190,11 @@ export async function searchRestaurants(userId: string, rawInput: unknown) {
     input.exclude_allergens
   );
 
-  const restaurants = await prisma.restaurant.findMany({
-    where: {
-      city: targetCity,
-      ...(input.min_rating !== undefined
-        ? { rating: { gte: input.min_rating } }
-        : {}),
-    },
-    include: {
-      dishes: {
-        orderBy: [{ rating: "desc" }, { price: "asc" }],
-      },
-    },
-  });
+  const cityRestaurants = await getRestaurantsByCity(targetCity);
+  const restaurants =
+    input.min_rating !== undefined
+      ? cityRestaurants.filter((r) => r.rating >= input.min_rating!)
+      : cityRestaurants;
 
   const queryTokens = input.query ? tokenizeQuery(input.query) : [];
   const cuisineFilter = input.cuisine?.toLowerCase();
@@ -968,6 +995,39 @@ export async function previewOrder(
   return preview;
 }
 
+export async function getActivePendingConfirmation(userId: string) {
+  const prisma = getPrisma();
+  const cart = await prisma.cart.findUnique({
+    where: { userId },
+    select: { id: true, version: true },
+  });
+  if (!cart) return null;
+
+  const conf = await prisma.confirmation.findFirst({
+    where: {
+      userId,
+      cartId: cart.id,
+      cartVersion: cart.version,
+      usedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!conf) return null;
+
+  return {
+    confirmation_id: conf.id,
+    restaurant_id: conf.restaurantId,
+    total: conf.totalAmount,
+    eta_minutes: conf.etaMinutes,
+    needs_extra_approval: conf.needsExtraApproval,
+    reasons: conf.reasons,
+    user_approved_after_preview: conf.userApprovedAfterPreview,
+    expires_at: conf.expiresAt.toISOString(),
+  };
+}
+
 export async function markGeniePreviewApproved(
   userId: string,
   confirmationId?: string
@@ -1434,5 +1494,112 @@ export async function cancelOrder(userId: string, orderId: string) {
   return {
     cancelled: true,
     order: formatOrder(cancelled),
+  };
+}
+
+export async function getUsualOrders(userId: string) {
+  const prisma = getPrisma();
+  const ctx = await getUserContext(userId);
+  const pastOrders = await prisma.order.findMany({
+    where: { userId, status: { not: "CANCELLED" } },
+    include: {
+      restaurant: true,
+      items: { include: { dish: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 15,
+  });
+
+  const freq = new Map<
+    string,
+    {
+      dish_id: string;
+      dish_name: string;
+      restaurant_id: string;
+      restaurant_name: string;
+      price: number;
+      order_count: number;
+    }
+  >();
+
+  for (const ord of pastOrders) {
+    for (const item of ord.items) {
+      if (!isRestaurantOpenNow(ord.restaurant)) continue;
+      const safety = checkDishSafety(
+        item.dish,
+        ctx.profile.diet,
+        ctx.profile.allergens
+      );
+      if (!safety.safe) continue;
+      const existing = freq.get(item.dishId);
+      if (existing) {
+        existing.order_count += item.quantity;
+      } else {
+        freq.set(item.dishId, {
+          dish_id: item.dishId,
+          dish_name: sanitizeName(item.dish.name),
+          restaurant_id: ord.restaurant.id,
+          restaurant_name: sanitizeName(ord.restaurant.name),
+          price: item.dish.price,
+          order_count: item.quantity,
+        });
+      }
+    }
+  }
+
+  return [...freq.values()]
+    .sort((a, b) => b.order_count - a.order_count)
+    .slice(0, 5);
+}
+
+export async function getTimeOfDaySuggestions(userId: string) {
+  const ctx = await getUserContext(userId);
+  const hourIst = new Date(Date.now() + 330 * 60 * 1000).getUTCHours();
+
+  let period: "breakfast" | "lunch" | "snack" | "dinner" = "dinner";
+  let keywords: RegExp = /biryani|paneer|curry|rice|dosa/i;
+  if (hourIst >= 6 && hourIst < 11) {
+    period = "breakfast";
+    keywords = /dosa|idli|upma|poha|paratha|uttapam|tea|coffee/i;
+  } else if (hourIst >= 11 && hourIst < 16) {
+    period = "lunch";
+    keywords = /biryani|thali|rice|salad|bowl|dal|curry/i;
+  } else if (hourIst >= 16 && hourIst < 19) {
+    period = "snack";
+    keywords = /chaat|samosa|vada|pakora|momos|dessert|gulab|brownie|coffee/i;
+  }
+
+  const cityRests = await getRestaurantsByCity(ctx.defaultAddress.city);
+  const suggestions = [];
+  for (const r of cityRests) {
+    if (!isRestaurantOpenNow(r)) continue;
+    const travel = calculateTravelMinutes(
+      r.lat,
+      r.lng,
+      ctx.defaultAddress.lat,
+      ctx.defaultAddress.lng
+    );
+    for (const d of r.dishes) {
+      if (!keywords.test(d.name)) continue;
+      if (!checkDishSafety(d, ctx.profile.diet, ctx.profile.allergens).safe) {
+        continue;
+      }
+      suggestions.push({
+        dish_id: d.id,
+        name: sanitizeName(d.name),
+        restaurant_id: r.id,
+        restaurant_name: sanitizeName(r.name),
+        price: d.price,
+        eta_minutes: d.prepMinutes + travel,
+        rating: d.rating,
+      });
+    }
+  }
+
+  suggestions.sort((a, b) => b.rating - a.rating);
+  return {
+    period,
+    city: ctx.defaultAddress.city,
+    suggestions: suggestions.slice(0, 6),
   };
 }

@@ -8,11 +8,13 @@ import {
   Sparkles,
   Store,
   User as UserIcon,
+  Users,
 } from "lucide-react";
 import { AuthView } from "./components/AuthView.tsx";
 import { CartPanel } from "./components/CartDrawer.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { ConnectMcpView } from "./components/ConnectMcpView.tsx";
+import { GroupOrderView } from "./components/GroupOrderView.tsx";
 import { OrdersView } from "./components/OrdersView.tsx";
 import { ProfileModal } from "./components/ProfileModal.tsx";
 import { RestaurantsView } from "./components/RestaurantsView.tsx";
@@ -25,17 +27,23 @@ import type {
   UserContext,
 } from "./types.ts";
 
-type TabId = "chat" | "restaurants" | "orders" | "mcp";
+type TabId = "chat" | "restaurants" | "orders" | "group" | "mcp";
 
 const TOKEN_STORAGE_KEY = "twiggy_genie_token";
 
+function getInitialShareCode(): string | null {
+  const m = window.location.pathname.match(/^\/group\/([a-zA-Z0-9]+)$/);
+  return m ? m[1].toUpperCase() : null;
+}
+
 export default function App() {
+  const [groupShareCode] = useState<string | null>(getInitialShareCode);
   const [token, setToken] = useState<string | null>(() =>
     localStorage.getItem(TOKEN_STORAGE_KEY)
   );
   const [user, setUser] = useState<UserContext | null>(null);
   const [booting, setBooting] = useState(Boolean(token));
-  const [tab, setTab] = useState<TabId>("chat");
+  const [tab, setTab] = useState<TabId>(groupShareCode ? "group" : "chat");
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
@@ -50,6 +58,9 @@ export default function App() {
   const [sendingChat, setSendingChat] = useState(false);
   const [activeToolName, setActiveToolName] = useState<string | null>(null);
   const [hinglishMode, setHinglishMode] = useState(false);
+  const [voiceReplies, setVoiceReplies] = useState(false);
+  const [usualChips, setUsualChips] = useState<string[]>([]);
+  const [timePeriodLabel, setTimePeriodLabel] = useState("via /mcp");
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   const loadOrders = async (tok: string) => {
@@ -76,15 +87,26 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [u, c, o] = await Promise.all([
+        const [u, c, o, us, ts] = await Promise.all([
           api.getProfile(token),
           api.getCart(token),
           api.listOrders(token),
+          api.getUsualOrders(token).catch(() => ({ usuals: [] })),
+          api.getTimeSuggestions(token).catch(() => ({ period: "meal", suggestions: [] })),
         ]);
         if (!cancelled) {
           setUser(u);
           setCart(c);
           setOrders(o.orders);
+          const chips: string[] = [];
+          if (us.usuals.length > 0) {
+            chips.push(`Order my usual (${us.usuals[0].dish_name})`);
+          }
+          if (ts.suggestions.length > 0) {
+            chips.push(`Suggest ${ts.period} picks`);
+            setTimePeriodLabel(`${ts.period.toUpperCase()} · via /mcp`);
+          }
+          setUsualChips(chips);
         }
       } catch {
         if (!cancelled) {
@@ -240,6 +262,12 @@ export default function App() {
           },
           onDone(result) {
             setCart(result.cart);
+            if (voiceReplies && "speechSynthesis" in window && result.reply) {
+              window.speechSynthesis.cancel();
+              const utter = new SpeechSynthesisUtterance(result.reply.slice(0, 260));
+              utter.lang = "en-IN";
+              window.speechSynthesis.speak(utter);
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMsgId
@@ -424,6 +452,34 @@ export default function App() {
     );
   }
 
+  if (groupShareCode && (!token || !user)) {
+    return (
+      <div className="min-h-screen bg-[#fffbf7] p-4 sm:p-6">
+        <div className="max-w-4xl mx-auto mb-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <h1 className="text-base font-bold text-slate-900">
+              Twiggy Genie — Shared Group Order
+            </h1>
+          </div>
+          <a
+            href="/"
+            className="text-xs font-semibold text-orange-600 hover:underline"
+          >
+            Sign in as Host
+          </a>
+        </div>
+        <GroupOrderView
+          token={null}
+          userId={null}
+          initialShareCode={groupShareCode}
+        />
+      </div>
+    );
+  }
+
   if (!token || !user) {
     return <AuthView onAuth={handleAuth} />;
   }
@@ -459,6 +515,7 @@ export default function App() {
               ["chat", "Genie Chat", MessageSquare],
               ["restaurants", "Restaurants", Store],
               ["orders", `Orders (${orders.length})`, Package],
+              ["group", "Group Order", Users],
               ["mcp", "Connect MCP", Plug],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -515,6 +572,7 @@ export default function App() {
             ["chat", "Chat", MessageSquare],
             ["restaurants", "Browse", Store],
             ["orders", "Orders", Package],
+            ["group", "Group", Users],
             ["mcp", "MCP", Plug],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -555,6 +613,10 @@ export default function App() {
                 activeToolName={activeToolName}
                 hinglishMode={hinglishMode}
                 onToggleHinglish={() => setHinglishMode((v) => !v)}
+                voiceReplies={voiceReplies}
+                onToggleVoiceReplies={() => setVoiceReplies((v) => !v)}
+                usualChips={usualChips}
+                timePeriodLabel={timePeriodLabel}
                 onSendMessage={handleSendMessage}
                 onQuickAddDish={async (dishId) => {
                   try {
@@ -604,6 +666,18 @@ export default function App() {
                 onRefresh={() => loadOrders(token)}
               />
             </div>
+          )}
+
+          {tab === "group" && (
+            <GroupOrderView
+              token={token}
+              userId={user.user.id}
+              initialShareCode={groupShareCode}
+              onOrderPlaced={() => {
+                void loadOrders(token);
+                setTab("orders");
+              }}
+            />
           )}
 
           {tab === "mcp" && (

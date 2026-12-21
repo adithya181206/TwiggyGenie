@@ -200,6 +200,112 @@ export const api = {
       { method: "POST" }
     );
   },
+
+  getUsualOrders(token: string) {
+    return apiFetch<{
+      usuals: Array<{
+        dish_id: string;
+        dish_name: string;
+        restaurant_id: string;
+        restaurant_name: string;
+        price: number;
+        order_count: number;
+      }>;
+    }>("/api/orders/usual", token);
+  },
+
+  getTimeSuggestions(token: string) {
+    return apiFetch<{
+      period: string;
+      city: string;
+      suggestions: Array<{
+        dish_id: string;
+        name: string;
+        restaurant_id: string;
+        restaurant_name: string;
+        price: number;
+        eta_minutes: number;
+        rating: number;
+      }>;
+    }>("/api/restaurants/suggestions", token);
+  },
+
+  createGroup(token: string, title: string) {
+    return apiFetch<Record<string, unknown>>("/api/groups", token, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    });
+  },
+
+  listGroups(token: string) {
+    return apiFetch<{ groups: Array<Record<string, unknown>> }>(
+      "/api/groups",
+      token
+    );
+  },
+
+  getGroup(shareCode: string) {
+    return apiFetch<Record<string, unknown>>(
+      `/api/groups/${encodeURIComponent(shareCode)}`,
+      null
+    );
+  },
+
+  joinGroup(
+    shareCode: string,
+    body: { display_name: string; diet: string; allergens: string[] }
+  ) {
+    return apiFetch<{ participant_id: string; group: Record<string, unknown> }>(
+      `/api/groups/${encodeURIComponent(shareCode)}/join`,
+      null,
+      { method: "POST", body: JSON.stringify(body) }
+    );
+  },
+
+  searchGroupDishes(shareCode: string, query?: string) {
+    const q = query ? `?query=${encodeURIComponent(query)}` : "";
+    return apiFetch<{
+      effective_diet: string;
+      blocked_allergens: string[];
+      dishes: Array<{
+        id: string;
+        name: string;
+        restaurant_id: string;
+        restaurant_name: string;
+        veg_type: string;
+        jain_friendly: boolean;
+        spice_level: number;
+        allergens: string[];
+        price: number;
+      }>;
+    }>(`/api/groups/${encodeURIComponent(shareCode)}/dishes${q}`, null);
+  },
+
+  addGroupItem(
+    shareCode: string,
+    body: { participant_id: string; dish_id: string; quantity: number }
+  ) {
+    return apiFetch<Record<string, unknown>>(
+      `/api/groups/${encodeURIComponent(shareCode)}/items`,
+      null,
+      { method: "POST", body: JSON.stringify(body) }
+    );
+  },
+
+  confirmGroupOrder(
+    token: string,
+    shareCode: string,
+    extraApproval = false
+  ) {
+    return apiFetch<{ order_id: string; order_number: string }>(
+      `/api/groups/${encodeURIComponent(shareCode)}/confirm`,
+      token,
+      {
+        method: "POST",
+        body: JSON.stringify({ extra_approval: extraApproval }),
+      }
+    );
+  },
 };
 
 export interface ChatStreamCallbacks {

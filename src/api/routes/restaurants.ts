@@ -1,10 +1,26 @@
 import { Router } from "express";
-import { getMenu, searchRestaurants } from "../../domain/commerce.js";
+import {
+  getMenu,
+  getTimeOfDaySuggestions,
+  searchRestaurants,
+} from "../../domain/commerce.js";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/auth.js";
 
 export const restaurantsRouter = Router();
 
 restaurantsRouter.use(requireAuth);
+
+restaurantsRouter.get(
+  "/suggestions",
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const result = await getTimeOfDaySuggestions(req.auth!.userId);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 restaurantsRouter.get("/", async (req: AuthenticatedRequest, res, next) => {
   try {

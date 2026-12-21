@@ -231,7 +231,10 @@ describe.skipIf(!hasDb)("Commerce API, guardrails, confirmations, and simulator"
         data: { nextTransitionAt: new Date(Date.now() + 1000) },
       });
 
-      const count = await advanceDueOrders(new Date(Date.now() + 120000));
+      const count = await advanceDueOrders({
+        now: new Date(Date.now() + 120000),
+        orderId: order.order_id,
+      });
       expect(count).toBeGreaterThanOrEqual(4);
 
       const finalOrder = await prisma.order.findUniqueOrThrow({

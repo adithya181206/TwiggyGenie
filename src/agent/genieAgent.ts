@@ -1,7 +1,12 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { getUserContext } from "../domain/auth.js";
-import { markGeniePreviewApproved, viewCart } from "../domain/commerce.js";
+import {
+  getActivePendingConfirmation,
+  getUsualOrders,
+  markGeniePreviewApproved,
+  viewCart,
+} from "../domain/commerce.js";
 import {
   getLlmConfig,
   runLlmCompletion,
@@ -59,10 +64,20 @@ function buildSystemPrompt(params: {
     addressLine: string;
   };
   currentCart: unknown;
+  pendingConfirmation: unknown;
+  usuals?: unknown[];
   hinglishMode?: boolean;
   timeHint?: string;
 }): string {
-  const { profile, address, currentCart, hinglishMode, timeHint } = params;
+  const {
+    profile,
+    address,
+    currentCart,
+    pendingConfirmation,
+    usuals,
+    hinglishMode,
+    timeHint,
+  } = params;
   return `You are Twiggy Genie, a helpful and safety-strict AI food ordering assistant.
 
 AUTHENTICATED USER PROFILE (loaded from server; do NOT ask for these again):
@@ -71,6 +86,8 @@ AUTHENTICATED USER PROFILE (loaded from server; do NOT ask for these again):
 - Allergens to strictly block: ${profile.allergens.length > 0 ? profile.allergens.join(", ") : "none"}
 - Default soft budget: ${profile.defaultBudget !== null ? `₹${profile.defaultBudget}` : "none"}
 - Current Cart State: ${JSON.stringify(currentCart)}
+- Active Pending Confirmation: ${pendingConfirmation ? JSON.stringify(pendingConfirmation) : "none"}
+${usuals && usuals.length > 0 ? `- User's Usual Past Dishes: ${JSON.stringify(usuals)}` : ""}
 ${timeHint ? `- Context: ${timeHint}` : ""}
 ${hinglishMode ? "- Language style: User is writing in Hinglish; reply naturally in warm, clear Hinglish while keeping dish names, prices (₹), and confirmation details exact." : ""}
 
@@ -83,6 +100,7 @@ STRICT RULES:
 4. DIET & ALLERGY SAFETY:
    - Never add or recommend dishes that violate the user's diet (${profile.diet}) or allergens (${profile.allergens.join(", ") || "none"}).
    - If the user asks for a dish/cuisine that conflicts with their diet or allergies (e.g. prawn curry with shellfish allergy, egg fried rice with egg allergy, Chinese with soy allergy), explain WHY it is blocked and offer a verified safe alternative found via tools (if none exists, say so honestly).
+   - For general meal requests like "light jain lunch" or "vegetarian dinner", do NOT put generic words ("light", "lunch", "dinner", "food") in 'query'—use structured filters (jain, veg_type, max_spice, max_price, cuisine) instead!
    - If an exact dish query returns 0 results, broaden your search (e.g. try individual keywords or cuisine) before concluding nothing is available.
 5. QUANTITIES & SPICE:
    - "For two" means quantity 2 unless the dish name indicates a combo for two; state this assumption clearly.
@@ -92,7 +110,8 @@ STRICT RULES:
 6. BUDGET & CONFIRMATION FLOW:
    - When the user asks to order or build a meal, add the safe item(s) to cart and call preview_order (passing max_total if the user stated a hard cap like "under 300").
    - Present the itemised bill, total, ETA, and ask the user to confirm. NEVER call preview_order and place_order in the same turn.
-   - If preview_order returns needs_extra_approval: true (for totals over ₹2,000 or over default profile budget), you MUST ask a SECOND, separate confirmation question explicitly stating the amount and reason (e.g. exceeds ₹2,000 / exceeds ₹${profile.defaultBudget ?? 2000} budget) AFTER the user's first "yes", before calling place_order with extra_approval: true.
+   - If Active Pending Confirmation is already present and the user confirms ("yes", "confirm", "place it"), call place_order directly with that confirmation_id (do NOT call preview_order again).
+   - If preview_order (or Active Pending Confirmation) has needs_extra_approval: true (for totals over ₹2,000 or over default profile budget), you MUST ask a SECOND, separate confirmation question explicitly stating the amount and reason (e.g. exceeds ₹2,000 / exceeds ₹${profile.defaultBudget ?? 2000} budget) AFTER the user's first "yes", before calling place_order with extra_approval: true.
    - If add_to_cart returns RESTAURANT_CONFLICT, ask the user before setting replace_restaurant: true.`;
 }
 
@@ -125,18 +144,29 @@ export async function runGenieTurn(params: {
   } = params;
 
   const llmConfig = getLlmConfig();
-  const ctx = await getUserContext(userId);
-  const initialCart = await viewCart(userId);
-
-  // Mark any pending Genie preview as approved by this new user message
-  // (unless it looks like an explicit rejection/modification; if they modify cart, cart.version invalidates it anyway).
   const lowerMsg = message.trim().toLowerCase();
   const looksNegative = /^(no|nope|cancel|don't|dont|stop|never mind)\b/.test(
     lowerMsg
   );
-  if (!looksNegative) {
+  if (history.length > 0 && !looksNegative) {
     await markGeniePreviewApproved(userId);
   }
+
+  const [ctx, initialCart, pendingConfirmation, usuals] = await Promise.all([
+    getUserContext(userId),
+    viewCart(userId),
+    history.length > 0
+      ? getActivePendingConfirmation(userId)
+      : Promise.resolve(null),
+    /\busual\b|\bregular\b|\brepeat\b/i.test(message)
+      ? getUsualOrders(userId)
+      : Promise.resolve([]),
+  ]);
+  const detectedHinglish =
+    hinglishMode ||
+    /\b(kya|chahiye|mangwa|bina|bhai|teekha|meetha|khana|jaldi|mujhe|karo|batao|haan|nahi)\b/i.test(
+      message
+    );
 
   // Track if a previous preview had needs_extra_approval in this conversation
   // by checking if the assistant already asked the second confirmation question
@@ -205,7 +235,9 @@ export async function runGenieTurn(params: {
           profile: ctx.profile,
           address: ctx.defaultAddress,
           currentCart: initialCart,
-          hinglishMode,
+          pendingConfirmation,
+          usuals,
+          hinglishMode: detectedHinglish,
           timeHint: mealPeriod,
         }),
       },

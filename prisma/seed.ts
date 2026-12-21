@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
 import { loadAndValidateDataset } from "../src/db/dataset.js";
 
 dotenv.config();
@@ -132,6 +133,100 @@ export async function seedDatabase(
       prisma.restaurant.count(),
       prisma.dish.count(),
     ]);
+
+    // Seed demo test login idempotently for UI & incognito testing
+    const demoEmail = "demo@twiggy.dev";
+    const existingDemo = await prisma.user.findUnique({
+      where: { email: demoEmail },
+    });
+    if (!existingDemo) {
+      const passwordHash = await bcrypt.hash("DemoPass123!", 10);
+      await prisma.$transaction(async (tx) => {
+        const u = await tx.user.create({
+          data: {
+            email: demoEmail,
+            passwordHash,
+            name: "Demo Diner",
+            isEval: false,
+          },
+        });
+        await tx.profile.create({
+          data: {
+            userId: u.id,
+            diet: "veg",
+            allergens: ["peanut"],
+            defaultBudget: 500,
+          },
+        });
+        await tx.address.create({
+          data: {
+            userId: u.id,
+            label: "Home",
+            city: "Bengaluru",
+            addressLine: "MG Road City Centre, Bengaluru",
+            lat: 12.96801,
+            lng: 77.5871,
+            isDefault: true,
+          },
+        });
+        const cart = await tx.cart.create({ data: { userId: u.id } });
+        const conf = await tx.confirmation.create({
+          data: {
+            userId: u.id,
+            cartId: cart.id,
+            cartVersion: 1,
+            restaurantId: "R001",
+            itemsSnapshot: [
+              {
+                dish_id: "D0001",
+                dish_name: "Mysore Masala Dosa",
+                quantity: 1,
+                unit_price: 343,
+                line_total: 343,
+              },
+            ],
+            totalAmount: 343,
+            etaMinutes: 22,
+            expiresAt: new Date(),
+            usedAt: new Date(),
+          },
+        });
+        await tx.order.create({
+          data: {
+            orderNumber: "TWG-DEMO-1001",
+            userId: u.id,
+            restaurantId: "R001",
+            confirmationId: conf.id,
+            addressSnapshot: {
+              label: "Home",
+              city: "Bengaluru",
+              addressLine: "MG Road City Centre, Bengaluru",
+              lat: 12.96801,
+              lng: 77.5871,
+            },
+            status: "DELIVERED",
+            totalAmount: 343,
+            etaMinutes: 22,
+            deliveredAt: new Date(),
+            items: {
+              create: {
+                dishId: "D0001",
+                dishName: "Mysore Masala Dosa",
+                quantity: 1,
+                unitPrice: 343,
+                lineTotal: 343,
+              },
+            },
+            events: {
+              create: [
+                { status: "PLACED", note: "Order placed." },
+                { status: "DELIVERED", note: "Order delivered." },
+              ],
+            },
+          },
+        });
+      });
+    }
 
     const restaurantsByCity: Record<string, number> = {};
     for (const r of restaurants) {

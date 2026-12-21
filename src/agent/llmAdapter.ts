@@ -8,6 +8,7 @@ export interface LlmToolCall {
   id: string;
   name: string;
   arguments: string;
+  thoughtSignature?: string;
 }
 
 export type LlmChatMessage =
@@ -78,12 +79,24 @@ export function getLlmConfig(): LlmConfig {
     model,
     apiKey,
     timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 45000),
-    maxRetries: Number(process.env.LLM_MAX_RETRIES || 4),
+    maxRetries: Number(process.env.LLM_MAX_RETRIES || 5),
   };
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseRetryDelayMs(bodyText: string): number {
+  const matchSec = bodyText.match(/retry in\s+([\d.]+)s/i);
+  if (matchSec) {
+    return Math.ceil(Number(matchSec[1]) * 1000) + 500;
+  }
+  const matchJson = bodyText.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
+  if (matchJson) {
+    return Number(matchJson[1]) * 1000 + 500;
+  }
+  return 0;
 }
 
 async function fetchWithRetry(
@@ -104,6 +117,7 @@ async function fetchWithRetry(
         (res.status === 429 || res.status >= 500) &&
         attempt < maxRetries
       ) {
+        let bodyDelayMs = 0;
         if (res.status === 429) {
           const cloneText = await res.clone().text().catch(() => "");
           if (
@@ -112,14 +126,19 @@ async function fetchWithRetry(
           ) {
             return res;
           }
+          bodyDelayMs = parseRetryDelayMs(cloneText);
         }
         const retryAfterHeader = res.headers.get("retry-after");
         const retryAfterMs = retryAfterHeader
           ? Number(retryAfterHeader) * 1000
           : 0;
-        const backoffMs = Math.max(
-          retryAfterMs,
-          800 * Math.pow(2, attempt) + Math.floor(Math.random() * 400)
+        const backoffMs = Math.min(
+          65000,
+          Math.max(
+            bodyDelayMs,
+            retryAfterMs,
+            1500 * Math.pow(2, attempt) + Math.floor(Math.random() * 500)
+          )
         );
         attempt++;
         await sleep(backoffMs);
@@ -362,14 +381,40 @@ async function callOpenAi(
 }
 
 function sanitizeGeminiSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const allowedKeys = new Set([
+    "type",
+    "description",
+    "enum",
+    "items",
+    "properties",
+    "required",
+    "minimum",
+    "maximum",
+    "nullable",
+  ]);
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(schema)) {
-    if (k === "$schema" || k === "additionalProperties") continue;
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      copy[k] = sanitizeGeminiSchema(v as Record<string, unknown>);
-    } else {
-      copy[k] = v;
+    if (!allowedKeys.has(k)) continue;
+    if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {
+      const propsObj: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+        if (pv && typeof pv === "object" && !Array.isArray(pv)) {
+          propsObj[pk] = sanitizeGeminiSchema(pv as Record<string, unknown>);
+        }
+      }
+      if (Object.keys(propsObj).length > 0) {
+        copy.properties = propsObj;
+      }
+      continue;
     }
+    if (k === "items" && v && typeof v === "object" && !Array.isArray(v)) {
+      copy.items = sanitizeGeminiSchema(v as Record<string, unknown>);
+      continue;
+    }
+    copy[k] = v;
+  }
+  if (typeof schema.exclusiveMinimum === "number" && copy.minimum === undefined) {
+    copy.minimum = copy.type === "integer" ? schema.exclusiveMinimum + 1 : schema.exclusiveMinimum;
   }
   return copy;
 }
@@ -397,12 +442,16 @@ async function callGemini(
       if (m.content) parts.push({ text: m.content });
       if (m.tool_calls) {
         for (const tc of m.tool_calls) {
-          parts.push({
+          const fcPart: Record<string, unknown> = {
             functionCall: {
               name: tc.name,
               args: JSON.parse(tc.arguments || "{}"),
             },
-          });
+          };
+          if (tc.thoughtSignature) {
+            fcPart.thoughtSignature = tc.thoughtSignature;
+          }
+          parts.push(fcPart);
         }
       }
       contents.push({ role: "model", parts });
@@ -423,7 +472,12 @@ async function callGemini(
 
   const body: Record<string, unknown> = {
     contents,
-    generationConfig: { temperature: 0.2 },
+    generationConfig: {
+      temperature: 0.2,
+      ...(config.model.includes("2.5")
+        ? { thinkingConfig: { thinkingBudget: 0 } }
+        : {}),
+    },
   };
   if (systemText) {
     body.systemInstruction = { parts: [{ text: systemText }] };
@@ -431,11 +485,17 @@ async function callGemini(
   if (tools.length > 0) {
     body.tools = [
       {
-        functionDeclarations: tools.map((t) => ({
-          name: t.name,
-          description: t.description,
-          parameters: sanitizeGeminiSchema(t.parameters),
-        })),
+        functionDeclarations: tools.map((t) => {
+          const params = sanitizeGeminiSchema(t.parameters);
+          const decl: Record<string, unknown> = {
+            name: t.name,
+            description: t.description,
+          };
+          if (params.properties && Object.keys(params.properties as object).length > 0) {
+            decl.parameters = params;
+          }
+          return decl;
+        }),
       },
     ];
   }
@@ -468,6 +528,7 @@ async function callGemini(
       content?: {
         parts?: Array<{
           text?: string;
+          thoughtSignature?: string;
           functionCall?: { name: string; args?: Record<string, unknown> };
         }>;
       };
@@ -494,6 +555,7 @@ async function callGemini(
       id: `gemini_call_${Date.now()}_${idx}`,
       name: p.functionCall!.name,
       arguments: JSON.stringify(p.functionCall!.args ?? {}),
+      thoughtSignature: p.thoughtSignature,
     }));
 
   return {
