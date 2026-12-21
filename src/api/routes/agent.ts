@@ -1,0 +1,94 @@
+import { Router } from "express";
+import { z } from "zod";
+import { runGenieTurn } from "../../agent/genieAgent.js";
+import { requireAuth, type AuthenticatedRequest } from "../middleware/auth.js";
+
+export const agentRouter = Router();
+
+agentRouter.use(requireAuth);
+
+const ChatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(8000),
+      })
+    )
+    .max(30)
+    .default([]),
+  extraApprovalConfirmed: z.boolean().optional(),
+  hinglishMode: z.boolean().optional(),
+});
+
+agentRouter.post("/chat", async (req: AuthenticatedRequest, res) => {
+  const parsed = ChatRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: parsed.error.issues.map((i) => i.message).join("; "),
+      },
+    });
+    return;
+  }
+
+  const wantsStream =
+    req.headers.accept?.includes("text/event-stream") ||
+    req.query.stream === "true";
+
+  if (!wantsStream) {
+    try {
+      const result = await runGenieTurn({
+        userId: req.auth!.userId,
+        userToken: req.auth!.token,
+        message: parsed.data.message,
+        history: parsed.data.history,
+        extraApprovalConfirmed: parsed.data.extraApprovalConfirmed,
+        hinglishMode: parsed.data.hinglishMode,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: {
+          code: "AGENT_ERROR",
+          message:
+            err instanceof Error ? err.message : "Failed to run Genie agent.",
+        },
+      });
+    }
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  const sendEvent = (event: string, data: unknown) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    await runGenieTurn({
+      userId: req.auth!.userId,
+      userToken: req.auth!.token,
+      message: parsed.data.message,
+      history: parsed.data.history,
+      extraApprovalConfirmed: parsed.data.extraApprovalConfirmed,
+      hinglishMode: parsed.data.hinglishMode,
+      onEvent: (ev) => {
+        sendEvent(ev.type, ev);
+      },
+    });
+  } catch (err) {
+    sendEvent("error", {
+      type: "error",
+      message:
+        err instanceof Error ? err.message : "Failed to run Genie agent.",
+    });
+  } finally {
+    res.end();
+  }
+});

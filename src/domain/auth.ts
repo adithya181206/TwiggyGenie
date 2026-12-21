@@ -188,7 +188,7 @@ export async function signupUser(rawInput: unknown): Promise<{
     });
 
     return user;
-  });
+  }, { maxWait: 10000, timeout: 20000 });
 
   const token = signAuthToken({ userId: created.id, isEval: false });
   const context = await getUserContext(created.id);
@@ -267,7 +267,7 @@ export async function createEvalUserToken(rawInput: unknown): Promise<{
     });
 
     return user;
-  });
+  }, { maxWait: 10000, timeout: 20000 });
 
   const token = signAuthToken({ userId: created.id, isEval: true });
   return { token, userId: created.id };
@@ -383,7 +383,7 @@ export async function updateUserProfile(
         data: profileData,
       });
     }
-  });
+  }, { maxWait: 10000, timeout: 20000 });
 
   return getUserContext(userId);
 }
@@ -416,7 +416,7 @@ export async function upsertUserAddress(
         isDefault: true,
       },
     });
-  });
+  }, { maxWait: 10000, timeout: 20000 });
 
   return getUserContext(userId);
 }
