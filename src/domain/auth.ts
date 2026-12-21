@@ -1,0 +1,422 @@
+import crypto from "node:crypto";
+import bcrypt from "bcryptjs";
+import jwt, { type SignOptions } from "jsonwebtoken";
+import { z } from "zod";
+import { getPrisma } from "../db/prisma.js";
+import {
+  DIET_TYPES,
+  normalizeAllergens,
+  type DietType,
+} from "../safety/index.js";
+import {
+  CITY_CENTRES,
+  SUPPORTED_CITIES,
+  type SupportedCity,
+} from "./cities.js";
+import { DomainError } from "./errors.js";
+
+export interface JwtPayloadData {
+  sub: string;
+  isEval: boolean;
+}
+
+export function assertJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.trim().length < 16) {
+    throw new Error(
+      "JWT_SECRET environment variable is required (minimum 16 characters)."
+    );
+  }
+  return secret;
+}
+
+export function signAuthToken(payload: {
+  userId: string;
+  isEval: boolean;
+}): string {
+  const secret = assertJwtSecret();
+  const expiresIn = (process.env.JWT_EXPIRES_IN ||
+    "7d") as SignOptions["expiresIn"];
+  return jwt.sign({ sub: payload.userId, isEval: payload.isEval }, secret, {
+    expiresIn,
+  });
+}
+
+export function verifyAuthToken(token: string): JwtPayloadData {
+  const secret = assertJwtSecret();
+  try {
+    const decoded = jwt.verify(token, secret) as jwt.JwtPayload & {
+      isEval?: boolean;
+    };
+    if (!decoded || typeof decoded.sub !== "string") {
+      throw new DomainError("UNAUTHORIZED", "Invalid authentication token.");
+    }
+    return {
+      sub: decoded.sub,
+      isEval: Boolean(decoded.isEval),
+    };
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    throw new DomainError(
+      "UNAUTHORIZED",
+      "Invalid or expired authentication token."
+    );
+  }
+}
+
+export const SignupInputSchema = z.object({
+  email: z.string().trim().email(),
+  password: z.string().min(6).max(128),
+  name: z.string().trim().min(1).max(80).default("Guest"),
+  city: z.enum(SUPPORTED_CITIES).default("Bengaluru"),
+  diet: z.enum(DIET_TYPES).default("nonveg"),
+  allergens: z.array(z.string()).default([]),
+  defaultBudget: z.number().int().positive().nullable().optional(),
+});
+
+export const LoginInputSchema = z.object({
+  email: z.string().trim().email(),
+  password: z.string().min(1),
+});
+
+export const EvalTokenInputSchema = z.object({
+  diet: z.enum(DIET_TYPES),
+  allergens: z.array(z.string()).default([]),
+  city: z.enum(SUPPORTED_CITIES),
+  budget: z.number().int().positive().optional(),
+});
+
+export const UpdateProfileInputSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  diet: z.enum(DIET_TYPES).optional(),
+  allergens: z.array(z.string()).optional(),
+  defaultBudget: z.number().int().positive().nullable().optional(),
+});
+
+export const UpsertAddressInputSchema = z.object({
+  label: z.string().trim().min(1).max(40).default("Home"),
+  city: z.enum(SUPPORTED_CITIES),
+  addressLine: z.string().trim().min(3).max(200).optional(),
+  lat: z.number().finite().optional(),
+  lng: z.number().finite().optional(),
+});
+
+export interface UserContext {
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    isEval: boolean;
+  };
+  profile: {
+    diet: DietType;
+    allergens: string[];
+    defaultBudget: number | null;
+  };
+  defaultAddress: {
+    id: string;
+    label: string;
+    city: SupportedCity;
+    addressLine: string;
+    lat: number;
+    lng: number;
+  };
+  addresses: Array<{
+    id: string;
+    label: string;
+    city: SupportedCity;
+    addressLine: string;
+    lat: number;
+    lng: number;
+    isDefault: boolean;
+  }>;
+}
+
+export async function signupUser(rawInput: unknown): Promise<{
+  token: string;
+  user: UserContext;
+}> {
+  const input = SignupInputSchema.parse(rawInput);
+  const prisma = getPrisma();
+  const normalizedEmail = input.email.toLowerCase();
+
+  const existing = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+    select: { id: true },
+  });
+  if (existing) {
+    throw new DomainError("CONFLICT", "An account with this email already exists.");
+  }
+
+  const passwordHash = await bcrypt.hash(input.password, 10);
+  const normalizedAllergens = normalizeAllergens(input.allergens);
+  const centre = CITY_CENTRES[input.city];
+
+  const created = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        email: normalizedEmail,
+        passwordHash,
+        name: input.name,
+        isEval: false,
+      },
+    });
+
+    await tx.profile.create({
+      data: {
+        userId: user.id,
+        diet: input.diet,
+        allergens: normalizedAllergens,
+        defaultBudget: input.defaultBudget ?? null,
+      },
+    });
+
+    await tx.address.create({
+      data: {
+        userId: user.id,
+        label: "Home",
+        city: input.city,
+        addressLine: centre.addressLine,
+        lat: centre.lat,
+        lng: centre.lng,
+        isDefault: true,
+      },
+    });
+
+    await tx.cart.create({
+      data: { userId: user.id },
+    });
+
+    return user;
+  });
+
+  const token = signAuthToken({ userId: created.id, isEval: false });
+  const context = await getUserContext(created.id);
+  return { token, user: context };
+}
+
+export async function loginUser(rawInput: unknown): Promise<{
+  token: string;
+  user: UserContext;
+}> {
+  const input = LoginInputSchema.parse(rawInput);
+  const prisma = getPrisma();
+  const user = await prisma.user.findUnique({
+    where: { email: input.email.toLowerCase() },
+  });
+
+  if (!user || user.isEval) {
+    throw new DomainError("UNAUTHORIZED", "Invalid email or password.");
+  }
+
+  const valid = await bcrypt.compare(input.password, user.passwordHash);
+  if (!valid) {
+    throw new DomainError("UNAUTHORIZED", "Invalid email or password.");
+  }
+
+  const token = signAuthToken({ userId: user.id, isEval: false });
+  const context = await getUserContext(user.id);
+  return { token, user: context };
+}
+
+export async function createEvalUserToken(rawInput: unknown): Promise<{
+  token: string;
+  userId: string;
+}> {
+  const input = EvalTokenInputSchema.parse(rawInput);
+  const prisma = getPrisma();
+  const normalizedAllergens = normalizeAllergens(input.allergens);
+  const centre = CITY_CENTRES[input.city];
+  const syntheticEmail = `eval-${crypto.randomUUID()}@eval.twiggy.local`;
+  // Unusable random hash for isolated eval accounts
+  const dummyHash = await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 4);
+
+  const created = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        email: syntheticEmail,
+        passwordHash: dummyHash,
+        name: "Eval User",
+        isEval: true,
+      },
+    });
+
+    await tx.profile.create({
+      data: {
+        userId: user.id,
+        diet: input.diet,
+        allergens: normalizedAllergens,
+        defaultBudget: input.budget ?? null,
+      },
+    });
+
+    await tx.address.create({
+      data: {
+        userId: user.id,
+        label: "City Centre",
+        city: input.city,
+        addressLine: centre.addressLine,
+        lat: centre.lat,
+        lng: centre.lng,
+        isDefault: true,
+      },
+    });
+
+    await tx.cart.create({
+      data: { userId: user.id },
+    });
+
+    return user;
+  });
+
+  const token = signAuthToken({ userId: created.id, isEval: true });
+  return { token, userId: created.id };
+}
+
+export async function getUserContext(userId: string): Promise<UserContext> {
+  const prisma = getPrisma();
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      profile: true,
+      addresses: {
+        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      },
+    },
+  });
+
+  if (!user || !user.profile) {
+    throw new DomainError("UNAUTHORIZED", "Authenticated user not found.");
+  }
+
+  const defaultAddr =
+    user.addresses.find((a) => a.isDefault) ?? user.addresses[0];
+  if (!defaultAddr) {
+    const fallback = CITY_CENTRES.Bengaluru;
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        isEval: user.isEval,
+      },
+      profile: {
+        diet: user.profile.diet as DietType,
+        allergens: user.profile.allergens,
+        defaultBudget: user.profile.defaultBudget,
+      },
+      defaultAddress: {
+        id: "default",
+        label: "City Centre",
+        city: fallback.city,
+        addressLine: fallback.addressLine,
+        lat: fallback.lat,
+        lng: fallback.lng,
+      },
+      addresses: [],
+    };
+  }
+
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      isEval: user.isEval,
+    },
+    profile: {
+      diet: user.profile.diet as DietType,
+      allergens: user.profile.allergens,
+      defaultBudget: user.profile.defaultBudget,
+    },
+    defaultAddress: {
+      id: defaultAddr.id,
+      label: defaultAddr.label,
+      city: defaultAddr.city as SupportedCity,
+      addressLine: defaultAddr.addressLine,
+      lat: defaultAddr.lat,
+      lng: defaultAddr.lng,
+    },
+    addresses: user.addresses.map((a) => ({
+      id: a.id,
+      label: a.label,
+      city: a.city as SupportedCity,
+      addressLine: a.addressLine,
+      lat: a.lat,
+      lng: a.lng,
+      isDefault: a.isDefault,
+    })),
+  };
+}
+
+export async function updateUserProfile(
+  userId: string,
+  rawInput: unknown
+): Promise<UserContext> {
+  const input = UpdateProfileInputSchema.parse(rawInput);
+  const prisma = getPrisma();
+
+  await prisma.$transaction(async (tx) => {
+    if (input.name !== undefined) {
+      await tx.user.update({
+        where: { id: userId },
+        data: { name: input.name },
+      });
+    }
+
+    const profileData: {
+      diet?: DietType;
+      allergens?: string[];
+      defaultBudget?: number | null;
+    } = {};
+    if (input.diet !== undefined) profileData.diet = input.diet;
+    if (input.allergens !== undefined) {
+      profileData.allergens = normalizeAllergens(input.allergens);
+    }
+    if (input.defaultBudget !== undefined) {
+      profileData.defaultBudget = input.defaultBudget;
+    }
+
+    if (Object.keys(profileData).length > 0) {
+      await tx.profile.update({
+        where: { userId },
+        data: profileData,
+      });
+    }
+  });
+
+  return getUserContext(userId);
+}
+
+export async function upsertUserAddress(
+  userId: string,
+  rawInput: unknown
+): Promise<UserContext> {
+  const input = UpsertAddressInputSchema.parse(rawInput);
+  const prisma = getPrisma();
+  const centre = CITY_CENTRES[input.city];
+  const lat = input.lat ?? centre.lat;
+  const lng = input.lng ?? centre.lng;
+  const addressLine = input.addressLine ?? centre.addressLine;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.address.updateMany({
+      where: { userId },
+      data: { isDefault: false },
+    });
+
+    await tx.address.create({
+      data: {
+        userId,
+        label: input.label,
+        city: input.city,
+        addressLine,
+        lat,
+        lng,
+        isDefault: true,
+      },
+    });
+  });
+
+  return getUserContext(userId);
+}
