@@ -8,6 +8,7 @@ import { errorHandler } from "./api/middleware/errorHandler.js";
 import { agentRouter } from "./api/routes/agent.js";
 import { authRouter } from "./api/routes/auth.js";
 import { cartRouter } from "./api/routes/cart.js";
+import { dineoutRouter } from "./api/routes/dineout.js";
 import { evalRouter } from "./api/routes/eval.js";
 import { groupsRouter } from "./api/routes/groups.js";
 import { mcpRouter } from "./api/routes/mcp.js";
@@ -52,6 +53,7 @@ export function createApp(): express.Express {
   app.use("/api/cart", cartRouter);
   app.use("/api/orders", ordersRouter);
   app.use("/api/groups", groupsRouter);
+  app.use("/api/dineout", dineoutRouter);
   app.use("/api/agent", agentRouter);
   app.use("/mcp", mcpRouter);
 

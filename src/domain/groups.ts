@@ -17,6 +17,8 @@ import { calculateEtaMinutes } from "./cities.js";
 import { DomainError } from "./errors.js";
 import { isRestaurantOpenNow } from "./hours.js";
 
+const GROUP_TX_OPTIONS = { maxWait: 15000, timeout: 30000 };
+
 const CreateGroupSchema = z.object({
   title: z.string().trim().min(1).max(80).default("Group Food Order"),
 });
@@ -69,7 +71,7 @@ export async function createGroupSession(userId: string, rawInput: unknown) {
       },
     });
     return g;
-  });
+  }, GROUP_TX_OPTIONS);
 
   return getGroupByShareCode(group.shareCode);
 }
@@ -366,7 +368,7 @@ export async function addGroupItem(shareCode: string, rawInput: unknown) {
         data: { restaurantId: dish.restaurantId },
       });
     }
-  });
+  }, GROUP_TX_OPTIONS);
 
   return getGroupByShareCode(shareCode);
 }
@@ -448,11 +450,9 @@ export async function placeGroupOrderAsOwner(
       ctx.defaultAddress.lng
     );
 
-    const cart = await tx.cart.upsert({
-      where: { userId: ownerUserId },
-      update: {},
-      create: { userId: ownerUserId },
-    });
+    const cart =
+      (await tx.cart.findUnique({ where: { userId: ownerUserId } })) ??
+      (await tx.cart.create({ data: { userId: ownerUserId } }));
 
     const conf = await tx.confirmation.create({
       data: {
@@ -522,7 +522,7 @@ export async function placeGroupOrderAsOwner(
     });
 
     return order;
-  });
+  }, GROUP_TX_OPTIONS);
 
   orderEventsBus.emitOrderUpdate({
     orderId: placed.id,

@@ -34,7 +34,7 @@ export function deriveDishTags(cuisine: string, dishName: string): string[] {
 
   const keywordTags: Array<[RegExp, string[]]> = [
     [
-      /\b(gulab|jamun|halwa|kheer|payasam|brownie|cake|ice cream|kulfi|rasmalai|laddu|jalebi|dessert|sweet|pastry|pudding|mousse|tiramisu|rabri|barfi)\b/,
+      /\b(gulab|jamun|halwa|kheer|payasam|brownie|cake|ice cream|kulfi|rasmalai|laddu|ladoo|jalebi|dessert|sweet|pastry|pudding|mousse|tiramisu|rabri|barfi|custard|chikki|rasgulla|peda|sandesh|falooda|phirni|shrikhand|sheera|mysore pak)\b/,
       ["dessert", "sweet"],
     ],
     [/\b(biryani|pulao|khichdi|fried rice|rice)\b/, ["rice", "main"]],

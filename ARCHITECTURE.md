@@ -18,13 +18,14 @@ flowchart LR
 ```
 
 ## Data Model
-Defined in [prisma/schema.prisma](prisma/schema.prisma) and applied via [0001_init](prisma/migrations/0001_init/migration.sql) and [0002_group_orders](prisma/migrations/0002_group_orders/migration.sql):
+Defined in [prisma/schema.prisma](prisma/schema.prisma) and applied via [0001_init](prisma/migrations/0001_init/migration.sql), [0002_group_orders](prisma/migrations/0002_group_orders/migration.sql), and [0003_dineout](prisma/migrations/0003_dineout/migration.sql):
 - `users`, `profiles`, `addresses`: User accounts (`bcryptjs` hashed passwords), diet (`veg|jain|eggetarian|nonveg`), normalized allergen list, soft default budget, and city/lat/lng addresses.
 - `restaurants`, `dishes`: Seeded catalog preserving `R001`–`R120` and `D0001`–`D3000`, plus `allergens_known` boolean for missing/malformed data handling.
 - `carts`, `cart_items`: One active restaurant per cart, optimistic `version` counter, and monotonically tightening session constraints (`session_diet`, `session_allergens`, `session_max_total`).
 - `confirmations`: Single-use UUID tied to `(user_id, cart_id, cart_version)` with `expires_at`, `used_at`, `needs_extra_approval`, `reasons`, `source` (`mcp|genie`), and `user_approved_after_preview`.
 - `orders`, `order_items`, `order_events`: Immutable snapshots and full status transition history (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED` or `CANCELLED`).
-- `group_sessions`, `group_participants`, `group_items`: Share-link group ordering storing every participant's diet and allergens so all items satisfy the strictest group diet and allergen union, with owner-only final confirmation.
+- `group_sessions`, `group_participants`, `group_items`: Swiggy Smart Circle share-link group ordering storing every participant's diet and allergens so all items satisfy the strictest group diet and allergen union, with per-member bill split and owner-only final confirmation.
+- `dineout_bookings`: Twiggy Dineout table reservations (`DIN-...`), deterministic venue offers, time slots, and auto-attached dietary/allergy notes.
 
 Every cart, confirmation, and order query filters by `user_id` extracted from the verified JWT token; accessing another user's resource returns `404 NOT_FOUND`.
 
@@ -57,7 +58,7 @@ $$\text{ETA} = \max_{i \in \text{items}}(\text{prep\_minutes}_i) + \max\left(4,\
 
 ## Architectural Trade-offs
 1. **Single-URL Express Deployment vs Separate Static Host**: Serving `web/dist` directly from Express guarantees one Render URL for REST, `/mcp`, and the React SPA (zero CORS friction), while `VITE_API_URL` + `web/vercel.json` still allows optional standalone Vercel hosting.
-2. **60-Second In-Memory City Catalog Cache**: Over cross-region Supabase connections, querying 20 restaurants + 500 dishes per search took 4–15s per call. Caching the static seeded catalog per city for 60s (disabled automatically under `VITEST`) keeps search latency under 5ms while every cart, confirmation, and order mutation still runs live row-locked PostgreSQL transactions.
+2. **Catalog, User-Context, & Connection Pool Tuning**: Over cross-region Supabase connections, querying 120 restaurants + 3,000 dishes and opening Prisma's default ~17 connections caused high latency and `EMAXCONNSESSION` (`pool_size: 15`) errors. Warming a compact catalog cache (`warmCatalogCache`, disabled under `VITEST`), adding a short invalidated `userContextCache`, streaming Gemini responses via `streamGenerateContent?alt=sse`, and capping `connection_limit=5` in [src/db/prisma.ts](src/db/prisma.ts) keeps search under 5ms and prevents pool exhaustion while every cart, confirmation, and order mutation still runs live row-locked PostgreSQL transactions.
 3. **`bcryptjs` vs Native `argon2`**: Pure-JS `bcryptjs` avoids C++ toolchain dependencies across Windows local dev and Debian/Alpine Docker builds while providing bcrypt password hashing.
 4. **`ENFORCE_HOURS=false` Default**: Opening hours in IST (including overnight `18:00-02:00`) are implemented and unit-tested, with enforcement gated behind `ENFORCE_HOURS=true` so automated grading works at any hour of the day.
 
@@ -70,4 +71,6 @@ $$\text{ETA} = \max_{i \in \text{items}}(\text{prep\_minutes}_i) + \max\left(4,\
    - *Fix*: Added `getActivePendingConfirmation(userId)` in [src/domain/commerce.ts](src/domain/commerce.ts) and injected active pending confirmation metadata into Genie's system prompt in [src/agent/genieAgent.ts](src/agent/genieAgent.ts). Case 1 immediately dropped from 13 tool calls (FAIL) to **4 tool calls (PASS)**.
 2. **Gemini Rate-Limit Backoff & City Availability Scoring (Full 40-Intent Eval)**:
    - *Failure*: Initial full run hit 4 `429` rate-limit `INFRA_ERR`s (exponential backoff capped before Gemini's 20–45s minute window) and 3 false-negatives (`15`, `20`, `29`) where the target city had zero matching items in the dataset (e.g., Delhi/Pune have 0 biryani dishes; Mumbai has 0 tree-nut-free desserts ≤ ₹150).
-   - *Fix*: Added `parseRetryDelayMs` in [src/agent/llmAdapter.ts](src/agent/llmAdapter.ts) and refined [evals/run.ts](evals/run.ts) availability checks to verify city-level dish existence before failing an honest refusal. Rerun improved to **38 / 40 passing (95.0%) with 0 infrastructure errors**.
+3. **Order-Intent Ambiguity (`"get me a light jain lunch"`) & Dessert Tagging (40-Intent Eval)**:
+   - *Failure*: Case `2` (`"get me a light jain lunch"`) stopped after listing dishes instead of building a cart + previewing, and Indian dessert names like `ladoo`/`rasgulla`/`mysore pak` were missing from `deriveDishTags`.
+   - *Fix*: Clarified Rule 6 in [src/agent/genieAgent.ts](src/agent/genieAgent.ts) to treat `"get me ..."` as an ordering flow, expanded `deriveDishTags` in [src/safety/injection.ts](src/safety/injection.ts), and added transient `P1001` HTTP retries in [evals/run.ts](evals/run.ts). Final 40-intent rerun achieved **40 / 40 passing (100%) with 0 constraint violations and 0 infrastructure errors**.

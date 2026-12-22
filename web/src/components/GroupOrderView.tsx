@@ -3,15 +3,18 @@ import {
   CheckCircle2,
   Copy,
   Link2,
+  Minus,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Users,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api.ts";
 import type { DietType } from "../types.ts";
 
-interface GroupState {
+export interface GroupState {
   id: string;
   share_code: string;
   title: string;
@@ -59,14 +62,14 @@ export function GroupOrderView({
   token,
   userId,
   initialShareCode,
-  onOrderPlaced,
+  onProceedToCheckout,
 }: {
   token: string | null;
   userId: string | null;
   initialShareCode?: string | null;
-  onOrderPlaced?: () => void;
+  onProceedToCheckout?: (group: GroupState) => void;
 }) {
-  const [title, setTitle] = useState("Team Lunch");
+  const [title, setTitle] = useState("Team Smart Circle");
   const [shareInput, setShareInput] = useState(initialShareCode || "");
   const [group, setGroup] = useState<GroupState | null>(null);
   const [myGroups, setMyGroups] = useState<Array<Record<string, unknown>>>([]);
@@ -89,8 +92,8 @@ export function GroupOrderView({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const loadGroup = async (code: string) => {
-    setLoading(true);
+  const loadGroup = async (code: string, quiet = false) => {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const g = (await api.getGroup(code)) as unknown as GroupState;
@@ -103,12 +106,16 @@ export function GroupOrderView({
       } else {
         setParticipantId(null);
       }
-      const dRes = await api.searchGroupDishes(g.share_code);
+      const dRes = await api.searchGroupDishes(g.share_code, dishQuery);
       setDishes(dRes.dishes);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load group.");
+      if (!quiet) {
+        setError(
+          err instanceof ApiError ? err.message : "Failed to load Smart Circle."
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   };
 
@@ -124,6 +131,16 @@ export function GroupOrderView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialShareCode, token]);
 
+  // Live auto-refresh every 5s while Smart Circle is OPEN
+  useEffect(() => {
+    if (!group || group.status !== "OPEN") return;
+    const id = setInterval(() => {
+      void loadGroup(group.share_code, true);
+    }, 5000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [group?.share_code, group?.status, dishQuery]);
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
@@ -136,7 +153,9 @@ export function GroupOrderView({
       const dRes = await api.searchGroupDishes(g.share_code);
       setDishes(dRes.dishes);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not create group.");
+      setError(
+        err instanceof ApiError ? err.message : "Could not create Smart Circle."
+      );
     } finally {
       setLoading(false);
     }
@@ -162,51 +181,32 @@ export function GroupOrderView({
       const dRes = await api.searchGroupDishes(group.share_code, dishQuery);
       setDishes(dRes.dishes);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not join group.");
+      setError(
+        err instanceof ApiError ? err.message : "Could not join Smart Circle."
+      );
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAddItem = async (dishId: string) => {
-    if (!group || !participantId) return;
+  const handleSetItemQty = async (
+    targetParticipantId: string,
+    dishId: string,
+    quantity: number
+  ) => {
+    if (!group) return;
     setError(null);
     try {
       const updated = (await api.addGroupItem(group.share_code, {
-        participant_id: participantId,
+        participant_id: targetParticipantId,
         dish_id: dishId,
-        quantity: 1,
+        quantity: Math.max(0, quantity),
       })) as unknown as GroupState;
       setGroup(updated);
       const dRes = await api.searchGroupDishes(group.share_code, dishQuery);
       setDishes(dRes.dishes);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Cannot add dish.");
-    }
-  };
-
-  const handleConfirmGroupOrder = async () => {
-    if (!token || !group) return;
-    if (group.needs_extra_approval) {
-      const ok = window.confirm(
-        `Group order total is ₹${group.total} (> ₹2,000). Confirm extra approval to place this group order?`
-      );
-      if (!ok) return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      await api.confirmGroupOrder(
-        token,
-        group.share_code,
-        group.needs_extra_approval
-      );
-      await loadGroup(group.share_code);
-      onOrderPlaced?.();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to place order.");
-    } finally {
-      setLoading(false);
+      setError(err instanceof ApiError ? err.message : "Cannot update dish.");
     }
   };
 
@@ -214,8 +214,35 @@ export function GroupOrderView({
     ? `${window.location.origin}/group/${group.share_code}`
     : "";
 
+  // Compute per-member split for Smart Circle summary
+  const memberTotals = new Map<string, number>();
+  if (group) {
+    for (const item of group.items) {
+      memberTotals.set(
+        item.participant_name,
+        (memberTotals.get(item.participant_name) ?? 0) + item.line_total
+      );
+    }
+  }
+
   return (
-    <div className="space-y-4 max-w-4xl mx-auto">
+    <div className="space-y-4 max-w-5xl mx-auto">
+      <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-orange-100">
+            <Sparkles className="w-4 h-4" />
+            Twiggy Smart Circle
+          </div>
+          <h2 className="text-lg sm:text-xl font-bold mt-0.5">
+            Group Ordering with Shared Allergy & Diet Shield
+          </h2>
+          <p className="text-xs text-orange-50 mt-0.5">
+            Invite friends via share link, track per-person splits live, and
+            let the host confirm & pay together.
+          </p>
+        </div>
+      </div>
+
       {!group && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {token && (
@@ -226,12 +253,12 @@ export function GroupOrderView({
               <div className="flex items-center gap-2">
                 <Users className="w-5 h-5 text-orange-500" />
                 <h3 className="font-bold text-slate-900">
-                  Start a Group Order
+                  Start a Smart Circle
                 </h3>
               </div>
               <p className="text-xs text-slate-500">
                 Share a link with friends. Every dish is automatically checked
-                against the strictest diet and all allergies in the group.
+                against the strictest diet and all allergies in your Circle.
               </p>
               <input
                 type="text"
@@ -239,14 +266,14 @@ export function GroupOrderView({
                 onChange={(e) => setTitle(e.target.value)}
                 required
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                placeholder="Team Lunch"
+                placeholder="Team Smart Circle"
               />
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold cursor-pointer"
               >
-                Create Shareable Group Link
+                Create Smart Circle Link
               </button>
             </form>
           )}
@@ -260,11 +287,13 @@ export function GroupOrderView({
           >
             <div className="flex items-center gap-2">
               <Link2 className="w-5 h-5 text-orange-500" />
-              <h3 className="font-bold text-slate-900">Join by Share Code</h3>
+              <h3 className="font-bold text-slate-900">
+                Join Circle by Share Code
+              </h3>
             </div>
             <p className="text-xs text-slate-500">
-              Enter a group share code (or open a `/group/CODE` link directly in
-              an incognito window).
+              Enter a Smart Circle share code (or open a `/group/CODE` link
+              directly in an incognito window).
             </p>
             <input
               type="text"
@@ -276,9 +305,9 @@ export function GroupOrderView({
             <button
               type="submit"
               disabled={loading || !shareInput.trim()}
-              className="w-full py-2 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-700 text-sm font-semibold cursor-pointer"
+              className="w-full py-2.5 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-700 text-sm font-semibold cursor-pointer"
             >
-              Open Group Order
+              Open Smart Circle
             </button>
           </form>
         </div>
@@ -287,7 +316,7 @@ export function GroupOrderView({
       {!group && myGroups.length > 0 && (
         <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-2">
           <h4 className="text-sm font-bold text-slate-900">
-            Your Recent Group Sessions
+            Your Recent Smart Circles
           </h4>
           <div className="space-y-1.5">
             {myGroups.map((g) => (
@@ -334,6 +363,14 @@ export function GroupOrderView({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => void loadGroup(group.share_code)}
+                  className="p-1.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  title="Refresh Circle"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     void navigator.clipboard.writeText(shareUrl);
                     setCopied(true);
@@ -357,24 +394,27 @@ export function GroupOrderView({
             <div className="rounded-xl bg-orange-50/70 border border-orange-100 p-3 text-xs space-y-1">
               <p className="font-semibold text-orange-800 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4" />
-                Combined Group Safety Rules: Diet ={" "}
+                Smart Circle Shield: Diet ={" "}
                 <span className="uppercase">{group.effective_diet}</span> ·
                 Blocked Allergens:{" "}
                 {group.blocked_allergens.join(", ") || "none"}
               </p>
               <div className="flex flex-wrap gap-1.5 pt-1">
-                {group.participants.map((p) => (
-                  <span
-                    key={p.id}
-                    className="px-2 py-0.5 rounded-full bg-white border border-orange-200 text-[11px] text-slate-700"
-                  >
-                    {p.display_name} ({p.diet}
-                    {p.allergens.length > 0
-                      ? `, no ${p.allergens.join("/")}`
-                      : ""}
-                    )
-                  </span>
-                ))}
+                {group.participants.map((p) => {
+                  const split = memberTotals.get(p.display_name) ?? 0;
+                  return (
+                    <span
+                      key={p.id}
+                      className="px-2.5 py-0.5 rounded-full bg-white border border-orange-200 text-[11px] text-slate-700"
+                    >
+                      {p.display_name} ({p.diet}
+                      {p.allergens.length > 0
+                        ? `, no ${p.allergens.join("/")}`
+                        : ""}
+                      ) · <strong className="text-orange-600">₹{split}</strong>
+                    </span>
+                  );
+                })}
               </div>
             </div>
 
@@ -393,7 +433,7 @@ export function GroupOrderView({
               className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3"
             >
               <h4 className="text-sm font-bold text-slate-900">
-                Join with Your Diet & Allergies
+                Join Smart Circle with Your Diet & Allergies
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
@@ -442,7 +482,7 @@ export function GroupOrderView({
                 disabled={loading}
                 className="px-4 py-2 rounded-xl bg-orange-500 text-white text-sm font-semibold cursor-pointer"
               >
-                Join Group Order
+                Join Smart Circle
               </button>
             </form>
           )}
@@ -451,7 +491,7 @@ export function GroupOrderView({
             {participantId && group.status === "OPEN" && (
               <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3">
                 <h4 className="text-sm font-bold text-slate-900">
-                  Safe Dishes for Everyone
+                  Safe Dishes for Everyone in Circle
                 </h4>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
@@ -478,36 +518,49 @@ export function GroupOrderView({
                 </div>
 
                 <div className="space-y-2 max-h-80 overflow-y-auto">
-                  {dishes.map((d) => (
-                    <div
-                      key={d.id}
-                      className="rounded-xl border border-slate-200 p-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {d.name}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {d.restaurant_name} · ₹{d.price}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleAddItem(d.id)}
-                        className="px-2.5 py-1 rounded-lg bg-orange-500 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  {dishes.map((d) => {
+                    const existing = group.items.find(
+                      (i) =>
+                        i.dish_id === d.id && i.participant_id === participantId
+                    );
+                    return (
+                      <div
+                        key={d.id}
+                        className="rounded-xl border border-slate-200 p-2.5 flex items-center justify-between gap-2"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        Add
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {d.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {d.restaurant_name} · ₹{d.price}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSetItemQty(
+                              participantId,
+                              d.id,
+                              (existing?.quantity ?? 0) + 1
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-orange-500 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">
-                Group Cart {group.restaurant ? `(${group.restaurant.name})` : ""}
+                Smart Circle Cart{" "}
+                {group.restaurant ? `(${group.restaurant.name})` : ""}
               </h4>
               {group.items.length === 0 ? (
                 <p className="text-xs text-slate-500 py-4">
@@ -515,24 +568,65 @@ export function GroupOrderView({
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {group.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between text-xs border-b border-slate-100 pb-2"
-                    >
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {item.quantity}× {item.dish_name}
-                        </p>
-                        <p className="text-slate-500">
-                          Added by {item.participant_name}
-                        </p>
+                  {group.items.map((item) => {
+                    const canEdit =
+                      group.status === "OPEN" &&
+                      (item.participant_id === participantId ||
+                        userId === group.owner_user_id);
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between text-xs border-b border-slate-100 pb-2 gap-2"
+                      >
+                        <div>
+                          <p className="font-semibold text-slate-900">
+                            {item.quantity}× {item.dish_name}
+                          </p>
+                          <p className="text-slate-500">
+                            Added by {item.participant_name}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {canEdit && (
+                            <div className="flex items-center border border-orange-200 rounded-lg overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSetItemQty(
+                                    item.participant_id,
+                                    item.dish_id,
+                                    item.quantity - 1
+                                  )
+                                }
+                                className="p-1 hover:bg-orange-50 text-orange-700 cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="px-1.5 font-bold">
+                                {item.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSetItemQty(
+                                    item.participant_id,
+                                    item.dish_id,
+                                    item.quantity + 1
+                                  )
+                                }
+                                className="p-1 hover:bg-orange-50 text-orange-700 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                          <span className="font-bold">₹{item.line_total}</span>
+                        </div>
                       </div>
-                      <span className="font-bold">₹{item.line_total}</span>
-                    </div>
-                  ))}
+                    );
+                  })}
                   <div className="flex justify-between font-bold text-sm pt-2">
-                    <span>Group Total</span>
+                    <span>Circle Total</span>
                     <span className="text-orange-600">₹{group.total}</span>
                   </div>
                 </div>
@@ -541,7 +635,7 @@ export function GroupOrderView({
               {group.status === "ORDERED" ? (
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 flex items-center gap-1.5 font-semibold">
                   <CheckCircle2 className="w-4 h-4" />
-                  Group order has been placed by the host!
+                  Smart Circle order has been placed by the host!
                 </div>
               ) : (
                 userId === group.owner_user_id &&
@@ -549,10 +643,10 @@ export function GroupOrderView({
                   <button
                     type="button"
                     disabled={loading || group.warnings.length > 0}
-                    onClick={() => void handleConfirmGroupOrder()}
+                    onClick={() => onProceedToCheckout?.(group)}
                     className="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
                   >
-                    Host Confirm & Place Group Order (₹{group.total})
+                    Host Confirm & Proceed to Payment (₹{group.total})
                   </button>
                 )
               )}

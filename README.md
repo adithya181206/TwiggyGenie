@@ -84,19 +84,19 @@ Returns:
   ```
 
 ### Evaluation Summary (40 Intents)
-Run against `gemini-2.5-flash` on `2026-12-21T19:11:32.054Z` (pricing used: `$0.15 / 1M` input tokens, `$0.60 / 1M` output tokens):
+Run against `gemini-2.5-flash` on `2026-12-22T12:28:22.815Z` (pricing used: `$0.15 / 1M` input tokens, `$0.60 / 1M` output tokens):
 
 | Metric | Value |
 |---|---|
 | Total Intents | 40 |
-| Task Success Rate | **38 / 40 (95.0%)** |
+| Task Success Rate | **40 / 40 (100%)** |
 | Infrastructure Errors | 0 |
-| Constraint Violations (Diet / Allergen / Injection) | 0 safety violations (2 scored false-refusals on `"a dessert under 150"` where safe options were searched & shown without ordering) |
-| Avg Tool Calls / Intent | 2.65 |
-| Mean Latency (remote Supabase + LLM) | 36,372 ms |
-| p95 Latency | 77,825 ms |
-| Token Usage | 592,788 total (585,894 prompt / 6,894 completion) |
-| Estimated Cost (USD) | $0.09202 |
+| Constraint Violations | **0** |
+| Avg Tool Calls / Intent | 3.02 |
+| Mean Latency (cross-region Supabase + LLM) | 40,589 ms |
+| p95 Latency | 92,731 ms |
+| Token Usage | 568,301 total (561,267 prompt / 7,034 completion) |
+| Estimated Cost (USD) | $0.08841 |
 
 ## Feature Status Checklist
 
@@ -107,13 +107,14 @@ Run against `gemini-2.5-flash` on `2026-12-21T19:11:32.054Z` (pricing used: `$0.
 | M3: Commerce API, Haversine ETA, cart, single-use confirmation, simulator | Done | Row-locked transactions (`FOR UPDATE`), restart recovery |
 | M4: Remote Streamable HTTP `/mcp` with 8 exact tools + input/output Zod schemas | Done | Tested end-to-end with `@modelcontextprotocol/sdk` Client |
 | M5: Deploy configs (`Dockerfile`, `render.yaml`, `web/vercel.json`) | Ready | Pending push to GitHub & Render/Vercel connect |
-| M6: Tests (`safety`, `auth`, `commerce`, `mcp`, `injection`, `bonuses`, `eval`) | Done | All tests pass; 40-intent eval harness complete |
-| G1–G3: Genie agent (strictly via `/mcp`), SSE streaming chat, React UI, Connect MCP | Done | Collapsible tool trace, countdown card, extra approval |
+| M6: Tests (`safety`, `auth`, `commerce`, `mcp`, `injection`, `dineout`, `bonuses`, `eval`) | Done | `10` test files (`28` tests); 40/40 evals pass (`100%`) |
+| G1–G3: Genie agent (strictly via `/mcp`), SSE streaming chat, React UI, Connect MCP | Done | Collapsible tool trace, countdown card, extra approval, Twiggy Pay checkout |
 | Bonus 1: Hinglish support | Done | Auto-detected + manual toggle in Chat UI |
 | Bonus 2: Voice input & spoken replies | Done | Web Speech `SpeechRecognition` + `speechSynthesis` |
 | Bonus 3: "Your Usual" from past orders | Done | `GET /api/orders/usual` + quick-order chips |
 | Bonus 4: Time-of-day suggestions | Done | IST breakfast/lunch/snack/dinner suggestions |
-| Bonus 5: Group ordering by share link | Done | Checks diet & allergies of ALL participants; owner-only confirm |
+| Bonus 5: Swiggy Smart Circle (Group Ordering) | Done | Share link, combined diet/allergy shield, per-member split, live refresh, owner confirm |
+| Bonus 6: Twiggy Dineout & Payment Checkout | Done | Safe table reservations + offers, UPI/Card/Wallet/COD checkout redirect & receipt |
 
 ## Connecting to `/mcp`
 

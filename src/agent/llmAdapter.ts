@@ -500,9 +500,10 @@ async function callGemini(
     ];
   }
 
+  const endpoint = onTextDelta ? "streamGenerateContent?alt=sse&" : "generateContent?";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     config.model
-  )}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+  )}:${endpoint}key=${encodeURIComponent(config.apiKey)}`;
 
   const res = await fetchWithRetry(
     url,
@@ -522,7 +523,7 @@ async function callGemini(
     );
   }
 
-  const data = (await res.json()) as {
+  type GeminiChunk = {
     candidates?: Array<{
       finishReason?: string;
       content?: {
@@ -540,33 +541,107 @@ async function callGemini(
     };
   };
 
-  const parts = data.candidates?.[0]?.content?.parts ?? [];
-  const text = parts
-    .filter((p) => typeof p.text === "string")
-    .map((p) => p.text)
-    .join("");
-  if (text && onTextDelta) {
-    onTextDelta(text);
+  if (!onTextDelta) {
+    const data = (await res.json()) as GeminiChunk;
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    const text = parts
+      .filter((p) => typeof p.text === "string")
+      .map((p) => p.text)
+      .join("");
+
+    const toolCalls: LlmToolCall[] = parts
+      .filter((p) => p.functionCall)
+      .map((p, idx) => ({
+        id: `gemini_call_${Date.now()}_${idx}`,
+        name: p.functionCall!.name,
+        arguments: JSON.stringify(p.functionCall!.args ?? {}),
+        thoughtSignature: p.thoughtSignature,
+      }));
+
+    return {
+      content: text,
+      toolCalls,
+      usage: {
+        promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+        completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+        totalTokens: data.usageMetadata?.totalTokenCount ?? 0,
+      },
+      finishReason: data.candidates?.[0]?.finishReason ?? "STOP",
+      model: config.model,
+      provider: config.provider,
+    };
   }
 
-  const toolCalls: LlmToolCall[] = parts
-    .filter((p) => p.functionCall)
-    .map((p, idx) => ({
-      id: `gemini_call_${Date.now()}_${idx}`,
-      name: p.functionCall!.name,
-      arguments: JSON.stringify(p.functionCall!.args ?? {}),
-      thoughtSignature: p.thoughtSignature,
-    }));
+  const reader = res.body?.getReader();
+  if (!reader) {
+    throw new Error("Gemini streaming response had no body.");
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  let finishReason = "STOP";
+  let usage: LlmUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  const toolCalls: LlmToolCall[] = [];
+  let toolCallSeq = 0;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const payloadStr = line.slice(5).trim();
+      if (!payloadStr || payloadStr === "[DONE]") continue;
+
+      let chunk: GeminiChunk;
+      try {
+        chunk = JSON.parse(payloadStr) as GeminiChunk;
+      } catch {
+        continue;
+      }
+
+      if (chunk.usageMetadata) {
+        usage = {
+          promptTokens: chunk.usageMetadata.promptTokenCount ?? usage.promptTokens,
+          completionTokens:
+            chunk.usageMetadata.candidatesTokenCount ?? usage.completionTokens,
+          totalTokens: chunk.usageMetadata.totalTokenCount ?? usage.totalTokens,
+        };
+      }
+
+      const candidate = chunk.candidates?.[0];
+      if (!candidate) continue;
+      if (candidate.finishReason) finishReason = candidate.finishReason;
+
+      const parts = candidate.content?.parts ?? [];
+      for (const p of parts) {
+        if (typeof p.text === "string" && p.text.length > 0) {
+          text += p.text;
+          onTextDelta(p.text);
+        }
+        if (p.functionCall) {
+          toolCalls.push({
+            id: `gemini_call_${Date.now()}_${toolCallSeq++}`,
+            name: p.functionCall.name,
+            arguments: JSON.stringify(p.functionCall.args ?? {}),
+            thoughtSignature: p.thoughtSignature,
+          });
+        }
+      }
+    }
+  }
 
   return {
     content: text,
     toolCalls,
-    usage: {
-      promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
-      completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
-      totalTokens: data.usageMetadata?.totalTokenCount ?? 0,
-    },
-    finishReason: data.candidates?.[0]?.finishReason ?? "STOP",
+    usage,
+    finishReason,
     model: config.model,
     provider: config.provider,
   };

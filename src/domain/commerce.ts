@@ -129,19 +129,139 @@ function mapVegTypeToDiet(vegType?: "veg" | "egg" | "nonveg"): DietType | null {
   return "nonveg";
 }
 
-type RestaurantWithDishes = Prisma.RestaurantGetPayload<{
-  include: { dishes: true };
-}>;
+const RESTAURANT_CATALOG_SELECT = {
+  id: true,
+  name: true,
+  city: true,
+  cuisine: true,
+  lat: true,
+  lng: true,
+  rating: true,
+  openHours: true,
+  isOpen: true,
+  priceBand: true,
+  dishes: {
+    orderBy: [{ rating: "desc" }, { price: "asc" }],
+    select: {
+      id: true,
+      restaurantId: true,
+      name: true,
+      vegType: true,
+      jainFriendly: true,
+      spiceLevel: true,
+      allergens: true,
+      allergensKnown: true,
+      price: true,
+      prepMinutes: true,
+      rating: true,
+    },
+  },
+} satisfies Prisma.RestaurantSelect;
+
+type RestaurantCatalogDish = {
+  id: string;
+  restaurantId: string;
+  name: string;
+  vegType: string;
+  jainFriendly: boolean;
+  spiceLevel: number;
+  allergens: string[];
+  allergensKnown: boolean;
+  price: number;
+  prepMinutes: number;
+  rating: number;
+};
+
+type RestaurantCatalogEntry = {
+  id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  openHours: string;
+  isOpen: boolean;
+  priceBand: number;
+  dishes: RestaurantCatalogDish[];
+};
 
 const cityCatalogCache = new Map<
   string,
-  { expiresAt: number; data: RestaurantWithDishes[] }
+  { expiresAt: number; data: RestaurantCatalogEntry[] }
 >();
+const restaurantByIdCache = new Map<
+  string,
+  { expiresAt: number; data: RestaurantCatalogEntry }
+>();
+const dishByIdCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    data: RestaurantCatalogDish & { restaurant: RestaurantCatalogEntry };
+  }
+>();
+
+function getCatalogTtlMs(): number {
+  return process.env.VITEST ? 30_000 : 10 * 60_000;
+}
+
+function indexRestaurantEntry(
+  entry: RestaurantCatalogEntry,
+  expiresAt: number
+): void {
+  restaurantByIdCache.set(entry.id, { expiresAt, data: entry });
+  for (const d of entry.dishes) {
+    dishByIdCache.set(d.id, {
+      expiresAt,
+      data: { ...d, restaurant: entry },
+    });
+  }
+}
+
+export async function warmCatalogCache(): Promise<void> {
+  const ttlMs = getCatalogTtlMs();
+  if (ttlMs <= 0) return;
+
+  const allRestaurants = await getPrisma().restaurant.findMany({
+    select: RESTAURANT_CATALOG_SELECT,
+  });
+
+  const expiresAt = Date.now() + ttlMs;
+  const byCity = new Map<string, RestaurantCatalogEntry[]>();
+  for (const r of allRestaurants) {
+    const list = byCity.get(r.city) ?? [];
+    list.push(r);
+    byCity.set(r.city, list);
+    indexRestaurantEntry(r, expiresAt);
+  }
+  for (const [city, list] of byCity.entries()) {
+    cityCatalogCache.set(city, { expiresAt, data: list });
+  }
+}
+
+function getCachedRestaurant(restaurantId: string): RestaurantCatalogEntry | null {
+  const cached = restaurantByIdCache.get(restaurantId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  return null;
+}
+
+function getCachedDishWithRestaurant(
+  dishId: string
+): (RestaurantCatalogDish & { restaurant: RestaurantCatalogEntry }) | null {
+  const cached = dishByIdCache.get(dishId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  return null;
+}
 
 async function getRestaurantsByCity(
   city: SupportedCity
-): Promise<RestaurantWithDishes[]> {
-  const ttlMs = process.env.VITEST ? 0 : 60_000;
+): Promise<RestaurantCatalogEntry[]> {
+  const ttlMs = getCatalogTtlMs();
   const cached = cityCatalogCache.get(city);
   if (ttlMs > 0 && cached && cached.expiresAt > Date.now()) {
     return cached.data;
@@ -149,15 +269,15 @@ async function getRestaurantsByCity(
 
   const data = await getPrisma().restaurant.findMany({
     where: { city },
-    include: {
-      dishes: {
-        orderBy: [{ rating: "desc" }, { price: "asc" }],
-      },
-    },
+    select: RESTAURANT_CATALOG_SELECT,
   });
 
   if (ttlMs > 0) {
-    cityCatalogCache.set(city, { expiresAt: Date.now() + ttlMs, data });
+    const expiresAt = Date.now() + ttlMs;
+    cityCatalogCache.set(city, { expiresAt, data });
+    for (const r of data) {
+      indexRestaurantEntry(r, expiresAt);
+    }
   }
   return data;
 }
@@ -197,7 +317,11 @@ export async function searchRestaurants(userId: string, rawInput: unknown) {
       : cityRestaurants;
 
   const queryTokens = input.query ? tokenizeQuery(input.query) : [];
-  const cuisineFilter = input.cuisine?.toLowerCase();
+  const rawCuisine = input.cuisine?.trim().toLowerCase();
+  const cuisineFilter =
+    rawCuisine === "sweet" || rawCuisine === "sweets"
+      ? "desserts"
+      : rawCuisine;
 
   const results = [];
 
@@ -315,17 +439,17 @@ export async function searchRestaurants(userId: string, rawInput: unknown) {
 export async function getMenu(userId: string, rawInput: unknown) {
   const input = GetMenuInputSchema.parse(rawInput);
   const prisma = getPrisma();
-  const ctx = await getUserContext(userId);
-  const cart = await prisma.cart.findUnique({ where: { userId } });
+  const [ctx, cart] = await Promise.all([
+    getUserContext(userId),
+    prisma.cart.findUnique({ where: { userId } }),
+  ]);
 
-  const restaurant = await prisma.restaurant.findUnique({
-    where: { id: input.restaurant_id },
-    include: {
-      dishes: {
-        orderBy: [{ rating: "desc" }, { id: "asc" }],
-      },
-    },
-  });
+  const restaurant =
+    getCachedRestaurant(input.restaurant_id) ??
+    (await prisma.restaurant.findUnique({
+      where: { id: input.restaurant_id },
+      select: RESTAURANT_CATALOG_SELECT,
+    }));
 
   if (!restaurant) {
     throw new DomainError(
@@ -416,10 +540,13 @@ async function buildSafeSuggestions(
   effectiveDiet: DietType,
   effectiveAllergens: string[]
 ): Promise<string[]> {
-  const sameRest = await tx.dish.findMany({
-    where: { restaurantId },
-    orderBy: { rating: "desc" },
-  });
+  const cachedRest = getCachedRestaurant(restaurantId);
+  const sameRest =
+    cachedRest?.dishes ??
+    (await tx.dish.findMany({
+      where: { restaurantId },
+      orderBy: { rating: "desc" },
+    }));
 
   const suggestions: string[] = [];
   for (const d of sameRest) {
@@ -427,6 +554,22 @@ async function buildSafeSuggestions(
       suggestions.push(`${d.id}: ${sanitizeName(d.name)} (₹${d.price})`);
       if (suggestions.length >= 3) return suggestions;
     }
+  }
+
+  const cachedCityRests = cityCatalogCache.get(city);
+  if (cachedCityRests && cachedCityRests.expiresAt > Date.now()) {
+    for (const r of cachedCityRests.data) {
+      if (!isRestaurantOpenNow(r)) continue;
+      for (const d of r.dishes) {
+        if (checkDishSafety(d, effectiveDiet, effectiveAllergens).safe) {
+          suggestions.push(
+            `${d.id}: ${sanitizeName(d.name)} at ${sanitizeName(r.name)} (₹${d.price})`
+          );
+          if (suggestions.length >= 3) return suggestions;
+        }
+      }
+    }
+    return suggestions;
   }
 
   const cityDishes = await tx.dish.findMany({
@@ -450,34 +593,65 @@ async function buildSafeSuggestions(
   return suggestions;
 }
 
-async function formatCartView(
-  client: Prisma.TransactionClient | ReturnType<typeof getPrisma>,
-  userId: string
-) {
-  const ctx = await getUserContext(userId);
-  const cart = await client.cart.findUnique({
-    where: { userId },
-    include: {
-      restaurant: true,
-      items: {
-        include: { dish: true },
-        orderBy: { dishId: "asc" },
-      },
-    },
-  });
+type CartViewRestaurant = {
+  id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  lat: number;
+  lng: number;
+  openHours: string;
+  isOpen: boolean;
+};
 
-  if (!cart || cart.items.length === 0 || !cart.restaurant) {
+type CartViewItemInput = {
+  quantity: number;
+  dish: {
+    id: string;
+    name: string;
+    vegType: string;
+    jainFriendly: boolean;
+    spiceLevel: number;
+    allergens: string[];
+    allergensKnown: boolean;
+    price: number;
+    prepMinutes: number;
+  };
+};
+
+function buildCartViewData(params: {
+  cartId: string | null;
+  version: number;
+  restaurant: CartViewRestaurant | null;
+  items: CartViewItemInput[];
+  sessionDiet: string | null;
+  sessionAllergens: string[];
+  sessionMaxTotal: number | null;
+  ctx: Awaited<ReturnType<typeof getUserContext>>;
+}) {
+  const {
+    cartId,
+    version,
+    restaurant,
+    items: rawItems,
+    sessionDiet,
+    sessionAllergens,
+    sessionMaxTotal,
+    ctx,
+  } = params;
+
+  if (rawItems.length === 0 || !restaurant) {
     return {
-      cart_id: cart?.id ?? null,
-      version: cart?.version ?? 1,
+      cart_id: cartId,
+      version,
       restaurant: null,
       items: [],
       total: 0,
       eta_minutes: null,
       session_constraints: {
-        diet: cart?.sessionDiet ?? null,
-        allergens: cart?.sessionAllergens ?? [],
-        max_total: cart?.sessionMaxTotal ?? null,
+        diet: sessionDiet,
+        allergens: sessionAllergens,
+        max_total: sessionMaxTotal,
       },
       warnings: [],
     };
@@ -485,19 +659,19 @@ async function formatCartView(
 
   const effectiveDiet = tightenDiet(
     ctx.profile.diet,
-    cart.sessionDiet as DietType | null | undefined
+    sessionDiet as DietType | null | undefined
   );
   const effectiveAllergens = mergeAllergens(
     ctx.profile.allergens,
-    cart.sessionAllergens
+    sessionAllergens
   );
 
-  const openNow = isRestaurantOpenNow(cart.restaurant);
-  const maxPrep = Math.max(...cart.items.map((i) => i.dish.prepMinutes));
+  const openNow = isRestaurantOpenNow(restaurant);
+  const maxPrep = Math.max(...rawItems.map((i) => i.dish.prepMinutes));
   const etaMinutes = calculateEtaMinutes(
     maxPrep,
-    cart.restaurant.lat,
-    cart.restaurant.lng,
+    restaurant.lat,
+    restaurant.lng,
     ctx.defaultAddress.lat,
     ctx.defaultAddress.lng
   );
@@ -505,12 +679,15 @@ async function formatCartView(
   const warnings: string[] = [];
   if (!openNow) {
     warnings.push(
-      `${sanitizeName(cart.restaurant.name)} is currently closed and cannot take orders.`
+      `${sanitizeName(restaurant.name)} is currently closed and cannot take orders.`
     );
   }
 
+  const sortedItems = [...rawItems].sort((a, b) =>
+    a.dish.id.localeCompare(b.dish.id)
+  );
   let total = 0;
-  const items = cart.items.map((item) => {
+  const items = sortedItems.map((item) => {
     const lineTotal = item.dish.price * item.quantity;
     total += lineTotal;
 
@@ -541,7 +718,7 @@ async function formatCartView(
 
   const budgetEval = evaluateBudgetAndApproval({
     totalAmount: total,
-    hardMaxTotal: cart.sessionMaxTotal,
+    hardMaxTotal: sessionMaxTotal,
     defaultBudget: ctx.profile.defaultBudget,
   });
   if (budgetEval.hardExceeded && budgetEval.hardReason) {
@@ -552,14 +729,14 @@ async function formatCartView(
   }
 
   return {
-    cart_id: cart.id,
-    version: cart.version,
+    cart_id: cartId,
+    version,
     restaurant: {
-      id: cart.restaurant.id,
-      name: sanitizeName(cart.restaurant.name),
-      city: cart.restaurant.city,
-      cuisine: cart.restaurant.cuisine,
-      is_open: cart.restaurant.isOpen,
+      id: restaurant.id,
+      name: sanitizeName(restaurant.name),
+      city: restaurant.city,
+      cuisine: restaurant.cuisine,
+      is_open: restaurant.isOpen,
       open_now: openNow,
     },
     items,
@@ -568,10 +745,40 @@ async function formatCartView(
     session_constraints: {
       diet: effectiveDiet,
       allergens: effectiveAllergens,
-      max_total: cart.sessionMaxTotal,
+      max_total: sessionMaxTotal,
     },
     warnings,
   };
+}
+
+async function formatCartView(
+  client: Prisma.TransactionClient | ReturnType<typeof getPrisma>,
+  userId: string
+) {
+  const [ctx, cart] = await Promise.all([
+    getUserContext(userId),
+    client.cart.findUnique({
+      where: { userId },
+      include: {
+        restaurant: true,
+        items: {
+          include: { dish: true },
+          orderBy: { dishId: "asc" },
+        },
+      },
+    }),
+  ]);
+
+  return buildCartViewData({
+    cartId: cart?.id ?? null,
+    version: cart?.version ?? 1,
+    restaurant: cart?.restaurant ?? null,
+    items: cart?.items ?? [],
+    sessionDiet: cart?.sessionDiet ?? null,
+    sessionAllergens: cart?.sessionAllergens ?? [],
+    sessionMaxTotal: cart?.sessionMaxTotal ?? null,
+    ctx,
+  });
 }
 
 export async function viewCart(userId: string) {
@@ -608,31 +815,37 @@ export async function addToCart(userId: string, rawInput: unknown) {
   const input = AddToCartInputSchema.parse(rawInput);
   const prisma = getPrisma();
   const ctx = await getUserContext(userId);
+  const cachedDish =
+    input.quantity > 0 ? getCachedDishWithRestaurant(input.dish_id) : null;
 
-  await prisma.$transaction(async (tx) => {
-    // Ensure cart row exists and lock it for update
-    await tx.cart.upsert({
-      where: { userId },
-      update: {},
-      create: { userId },
-    });
-
-    const lockedCarts = await tx.$queryRawUnsafe<
-      Array<{
-        id: string;
-        restaurant_id: string | null;
-        version: number;
-        session_allergens: string[];
-        session_max_total: number | null;
-        session_diet: string | null;
-      }>
-    >(
-      `SELECT "id", "restaurant_id", "version", "session_allergens", "session_max_total", "session_diet"
+  return prisma.$transaction(async (tx) => {
+    const lockCartSql = `SELECT "id", "restaurant_id", "version", "session_allergens", "session_max_total", "session_diet"
        FROM "carts"
        WHERE "user_id" = $1::uuid
-       FOR UPDATE`,
+       FOR UPDATE`;
+    type LockedCartRow = {
+      id: string;
+      restaurant_id: string | null;
+      version: number;
+      session_allergens: string[];
+      session_max_total: number | null;
+      session_diet: string | null;
+    };
+
+    let lockedCarts = await tx.$queryRawUnsafe<LockedCartRow[]>(
+      lockCartSql,
       userId
     );
+    if (lockedCarts.length === 0) {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "carts" ("user_id") VALUES ($1::uuid) ON CONFLICT ("user_id") DO NOTHING`,
+        userId
+      );
+      lockedCarts = await tx.$queryRawUnsafe<LockedCartRow[]>(
+        lockCartSql,
+        userId
+      );
+    }
     const cart = lockedCarts[0];
 
     // Removal via quantity: 0 with mode: "set"
@@ -651,29 +864,67 @@ export async function addToCart(userId: string, rawInput: unknown) {
         where: { cartId: cart.id, dishId: { in: idsToDelete } },
       });
 
-      const remaining = await tx.cartItem.count({ where: { cartId: cart.id } });
+      const remainingItems = await tx.cartItem.findMany({
+        where: { cartId: cart.id },
+        include: { dish: true },
+        orderBy: { dishId: "asc" },
+      });
+
+      const nextVersion = cart.version + 1;
       await tx.cart.update({
         where: { id: cart.id },
         data:
-          remaining === 0
+          remainingItems.length === 0
             ? {
                 restaurantId: null,
                 sessionAllergens: [],
                 sessionMaxTotal: null,
                 sessionDiet: null,
-                version: { increment: 1 },
+                version: nextVersion,
               }
             : {
-                version: { increment: 1 },
+                version: nextVersion,
               },
       });
-      return;
+
+      if (remainingItems.length === 0) {
+        return buildCartViewData({
+          cartId: cart.id,
+          version: nextVersion,
+          restaurant: null,
+          items: [],
+          sessionDiet: null,
+          sessionAllergens: [],
+          sessionMaxTotal: null,
+          ctx,
+        });
+      }
+
+      const rest = cart.restaurant_id
+        ? (getCachedRestaurant(cart.restaurant_id) ??
+          (await tx.restaurant.findUnique({
+            where: { id: cart.restaurant_id },
+          })))
+        : null;
+
+      return buildCartViewData({
+        cartId: cart.id,
+        version: nextVersion,
+        restaurant: rest,
+        items: remainingItems,
+        sessionDiet: cart.session_diet,
+        sessionAllergens: cart.session_allergens,
+        sessionMaxTotal: cart.session_max_total,
+        ctx,
+      });
     }
 
-    const dish = await tx.dish.findUnique({
-      where: { id: input.dish_id },
-      include: { restaurant: true },
-    });
+    const dish =
+      cachedDish ??
+      (await tx.dish.findUnique({
+        where: { id: input.dish_id },
+        include: { restaurant: true },
+      }));
     if (!dish) {
       throw new DomainError("NOT_FOUND", `Dish ${input.dish_id} not found.`);
     }
@@ -736,46 +987,74 @@ export async function addToCart(userId: string, rawInput: unknown) {
       (i) => i.dishId !== input.replace_dish_id
     );
 
-    if (
-      cart.restaurant_id &&
+    const isSwitchingRestaurant =
+      Boolean(cart.restaurant_id) &&
       cart.restaurant_id !== dish.restaurantId &&
-      survivingItems.length > 0
-    ) {
-      if (!input.replace_restaurant) {
-        const currentRest = await tx.restaurant.findUnique({
-          where: { id: cart.restaurant_id },
-        });
-        throw new DomainError(
-          "RESTAURANT_CONFLICT",
-          `Cart already contains items from ${sanitizeName(currentRest?.name ?? cart.restaurant_id)}. Clear the cart or set replace_restaurant: true after confirming with the user.`,
-          {
-            details: {
-              current_restaurant_id: cart.restaurant_id,
-              current_restaurant_name: sanitizeName(
-                currentRest?.name ?? cart.restaurant_id
-              ),
-              requested_restaurant_id: dish.restaurantId,
-              requested_restaurant_name: sanitizeName(dish.restaurant.name),
-            },
-          }
-        );
-      }
+      survivingItems.length > 0;
 
+    if (isSwitchingRestaurant && !input.replace_restaurant) {
+      const currentRest =
+        getCachedRestaurant(cart.restaurant_id!) ??
+        (await tx.restaurant.findUnique({
+          where: { id: cart.restaurant_id! },
+        }));
+      throw new DomainError(
+        "RESTAURANT_CONFLICT",
+        `Cart already contains items from ${sanitizeName(currentRest?.name ?? cart.restaurant_id!)}. Clear the cart or set replace_restaurant: true after confirming with the user.`,
+        {
+          details: {
+            current_restaurant_id: cart.restaurant_id,
+            current_restaurant_name: sanitizeName(
+              currentRest?.name ?? cart.restaurant_id!
+            ),
+            requested_restaurant_id: dish.restaurantId,
+            requested_restaurant_name: sanitizeName(dish.restaurant.name),
+          },
+        }
+      );
+    }
+
+    const sameRestaurantSurviving = isSwitchingRestaurant
+      ? []
+      : survivingItems;
+    const currentItem =
+      cart.restaurant_id === dish.restaurantId || input.replace_restaurant
+        ? sameRestaurantSurviving.find((i) => i.dishId === dish.id)
+        : undefined;
+    const newQuantity =
+      input.mode === "set"
+        ? input.quantity
+        : (currentItem?.quantity ?? 0) + input.quantity;
+
+    const finalItems: CartViewItemInput[] = [
+      ...sameRestaurantSurviving
+        .filter((i) => i.dishId !== dish.id)
+        .map((i) => ({ quantity: i.quantity, dish: i.dish })),
+      { quantity: newQuantity, dish },
+    ];
+
+    const resultingTotal = finalItems.reduce(
+      (sum, item) => sum + item.dish.price * item.quantity,
+      0
+    );
+
+    if (
+      nextSessionMaxTotal !== null &&
+      resultingTotal > nextSessionMaxTotal
+    ) {
+      throw new DomainError(
+        "BUDGET_EXCEEDED",
+        `Adding ${sanitizeName(dish.name)} would bring cart total to ₹${resultingTotal}, exceeding the ₹${nextSessionMaxTotal} hard budget limit.`
+      );
+    }
+
+    if (isSwitchingRestaurant) {
       await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
     } else if (input.replace_dish_id) {
       await tx.cartItem.deleteMany({
         where: { cartId: cart.id, dishId: input.replace_dish_id },
       });
     }
-
-    const currentItem =
-      cart.restaurant_id === dish.restaurantId || input.replace_restaurant
-        ? survivingItems.find((i) => i.dishId === dish.id)
-        : undefined;
-    const newQuantity =
-      input.mode === "set"
-        ? input.quantity
-        : (currentItem?.quantity ?? 0) + input.quantity;
 
     await tx.cartItem.upsert({
       where: {
@@ -793,25 +1072,9 @@ export async function addToCart(userId: string, rawInput: unknown) {
       },
     });
 
-    const updatedItems = await tx.cartItem.findMany({
-      where: { cartId: cart.id },
-      include: { dish: true },
-    });
-
-    const resultingTotal = updatedItems.reduce(
-      (sum, item) => sum + item.dish.price * item.quantity,
-      0
-    );
-
-    if (
-      nextSessionMaxTotal !== null &&
-      resultingTotal > nextSessionMaxTotal
-    ) {
-      throw new DomainError(
-        "BUDGET_EXCEEDED",
-        `Adding ${sanitizeName(dish.name)} would bring cart total to ₹${resultingTotal}, exceeding the ₹${nextSessionMaxTotal} hard budget limit.`
-      );
-    }
+    const nextSessionDiet =
+      nextEffectiveDiet !== ctx.profile.diet ? nextEffectiveDiet : null;
+    const nextVersion = cart.version + 1;
 
     await tx.cart.update({
       where: { id: cart.id },
@@ -819,14 +1082,22 @@ export async function addToCart(userId: string, rawInput: unknown) {
         restaurantId: dish.restaurantId,
         sessionAllergens: nextSessionAllergens,
         sessionMaxTotal: nextSessionMaxTotal,
-        sessionDiet:
-          nextEffectiveDiet !== ctx.profile.diet ? nextEffectiveDiet : null,
-        version: { increment: 1 },
+        sessionDiet: nextSessionDiet,
+        version: nextVersion,
       },
     });
-  }, TX_OPTIONS);
 
-  return formatCartView(prisma, userId);
+    return buildCartViewData({
+      cartId: cart.id,
+      version: nextVersion,
+      restaurant: dish.restaurant,
+      items: finalItems,
+      sessionDiet: nextSessionDiet,
+      sessionAllergens: nextSessionAllergens,
+      sessionMaxTotal: nextSessionMaxTotal,
+      ctx,
+    });
+  }, TX_OPTIONS);
 }
 
 export async function previewOrder(
@@ -872,9 +1143,11 @@ export async function previewOrder(
       throw new DomainError("CART_EMPTY", "Your cart is empty.");
     }
 
-    const restaurant = await tx.restaurant.findUnique({
-      where: { id: cart.restaurant_id },
-    });
+    const restaurant =
+      getCachedRestaurant(cart.restaurant_id) ??
+      (await tx.restaurant.findUnique({
+        where: { id: cart.restaurant_id },
+      }));
     if (!restaurant || !isRestaurantOpenNow(restaurant)) {
       throw new DomainError(
         "RESTAURANT_CLOSED",
@@ -1052,7 +1325,7 @@ export async function markGeniePreviewApproved(
 export async function placeOrder(
   userId: string,
   rawInput: unknown,
-  options?: { calledFromGenie?: boolean }
+  options?: { calledFromGenie?: boolean; paymentNote?: string }
 ) {
   const input = PlaceOrderInputSchema.parse(rawInput);
   const prisma = getPrisma();
@@ -1165,9 +1438,11 @@ export async function placeOrder(
       );
     }
 
-    const restaurant = await tx.restaurant.findUnique({
-      where: { id: conf.restaurant_id },
-    });
+    const restaurant =
+      getCachedRestaurant(conf.restaurant_id) ??
+      (await tx.restaurant.findUnique({
+        where: { id: conf.restaurant_id },
+      }));
     if (!restaurant || !isRestaurantOpenNow(restaurant)) {
       throw new DomainError(
         "RESTAURANT_CLOSED",
@@ -1277,7 +1552,8 @@ export async function placeOrder(
         events: {
           create: {
             status: "PLACED",
-            note: "Order placed and sent to restaurant.",
+            note:
+              options?.paymentNote || "Order placed and sent to restaurant.",
             createdAt: now,
           },
         },

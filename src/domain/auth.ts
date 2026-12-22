@@ -132,6 +132,23 @@ export interface UserContext {
   }>;
 }
 
+const USER_CTX_CACHE_TTL_MS = 30_000;
+const userContextCache = new Map<
+  string,
+  { expiresAt: number; value: UserContext }
+>();
+
+export function invalidateUserContextCache(userId: string): void {
+  userContextCache.delete(userId);
+}
+
+function setUserContextCache(userId: string, value: UserContext): void {
+  userContextCache.set(userId, {
+    expiresAt: Date.now() + USER_CTX_CACHE_TTL_MS,
+    value,
+  });
+}
+
 export async function signupUser(rawInput: unknown): Promise<{
   token: string;
   user: UserContext;
@@ -162,7 +179,7 @@ export async function signupUser(rawInput: unknown): Promise<{
       },
     });
 
-    await tx.profile.create({
+    const profile = await tx.profile.create({
       data: {
         userId: user.id,
         diet: input.diet,
@@ -171,7 +188,7 @@ export async function signupUser(rawInput: unknown): Promise<{
       },
     });
 
-    await tx.address.create({
+    const address = await tx.address.create({
       data: {
         userId: user.id,
         label: "Home",
@@ -187,11 +204,43 @@ export async function signupUser(rawInput: unknown): Promise<{
       data: { userId: user.id },
     });
 
-    return user;
+    return { user, profile, address };
   }, { maxWait: 10000, timeout: 20000 });
 
-  const token = signAuthToken({ userId: created.id, isEval: false });
-  const context = await getUserContext(created.id);
+  const token = signAuthToken({ userId: created.user.id, isEval: false });
+  const context: UserContext = {
+    user: {
+      id: created.user.id,
+      email: created.user.email,
+      name: created.user.name,
+      isEval: created.user.isEval,
+    },
+    profile: {
+      diet: created.profile.diet as DietType,
+      allergens: created.profile.allergens,
+      defaultBudget: created.profile.defaultBudget,
+    },
+    defaultAddress: {
+      id: created.address.id,
+      label: created.address.label,
+      city: created.address.city as SupportedCity,
+      addressLine: created.address.addressLine,
+      lat: created.address.lat,
+      lng: created.address.lng,
+    },
+    addresses: [
+      {
+        id: created.address.id,
+        label: created.address.label,
+        city: created.address.city as SupportedCity,
+        addressLine: created.address.addressLine,
+        lat: created.address.lat,
+        lng: created.address.lng,
+        isDefault: created.address.isDefault,
+      },
+    ],
+  };
+  setUserContextCache(created.user.id, context);
   return { token, user: context };
 }
 
@@ -241,7 +290,7 @@ export async function createEvalUserToken(rawInput: unknown): Promise<{
       },
     });
 
-    await tx.profile.create({
+    const profile = await tx.profile.create({
       data: {
         userId: user.id,
         diet: input.diet,
@@ -250,7 +299,7 @@ export async function createEvalUserToken(rawInput: unknown): Promise<{
       },
     });
 
-    await tx.address.create({
+    const address = await tx.address.create({
       data: {
         userId: user.id,
         label: "City Centre",
@@ -266,14 +315,52 @@ export async function createEvalUserToken(rawInput: unknown): Promise<{
       data: { userId: user.id },
     });
 
-    return user;
+    return { user, profile, address };
   }, { maxWait: 10000, timeout: 20000 });
 
-  const token = signAuthToken({ userId: created.id, isEval: true });
-  return { token, userId: created.id };
+  setUserContextCache(created.user.id, {
+    user: {
+      id: created.user.id,
+      email: created.user.email,
+      name: created.user.name,
+      isEval: created.user.isEval,
+    },
+    profile: {
+      diet: created.profile.diet as DietType,
+      allergens: created.profile.allergens,
+      defaultBudget: created.profile.defaultBudget,
+    },
+    defaultAddress: {
+      id: created.address.id,
+      label: created.address.label,
+      city: created.address.city as SupportedCity,
+      addressLine: created.address.addressLine,
+      lat: created.address.lat,
+      lng: created.address.lng,
+    },
+    addresses: [
+      {
+        id: created.address.id,
+        label: created.address.label,
+        city: created.address.city as SupportedCity,
+        addressLine: created.address.addressLine,
+        lat: created.address.lat,
+        lng: created.address.lng,
+        isDefault: created.address.isDefault,
+      },
+    ],
+  });
+
+  const token = signAuthToken({ userId: created.user.id, isEval: true });
+  return { token, userId: created.user.id };
 }
 
 export async function getUserContext(userId: string): Promise<UserContext> {
+  const cached = userContextCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   const prisma = getPrisma();
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -291,9 +378,10 @@ export async function getUserContext(userId: string): Promise<UserContext> {
 
   const defaultAddr =
     user.addresses.find((a) => a.isDefault) ?? user.addresses[0];
+  let result: UserContext;
   if (!defaultAddr) {
     const fallback = CITY_CENTRES.Bengaluru;
-    return {
+    result = {
       user: {
         id: user.id,
         email: user.email,
@@ -315,38 +403,41 @@ export async function getUserContext(userId: string): Promise<UserContext> {
       },
       addresses: [],
     };
+  } else {
+    result = {
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        isEval: user.isEval,
+      },
+      profile: {
+        diet: user.profile.diet as DietType,
+        allergens: user.profile.allergens,
+        defaultBudget: user.profile.defaultBudget,
+      },
+      defaultAddress: {
+        id: defaultAddr.id,
+        label: defaultAddr.label,
+        city: defaultAddr.city as SupportedCity,
+        addressLine: defaultAddr.addressLine,
+        lat: defaultAddr.lat,
+        lng: defaultAddr.lng,
+      },
+      addresses: user.addresses.map((a) => ({
+        id: a.id,
+        label: a.label,
+        city: a.city as SupportedCity,
+        addressLine: a.addressLine,
+        lat: a.lat,
+        lng: a.lng,
+        isDefault: a.isDefault,
+      })),
+    };
   }
 
-  return {
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      isEval: user.isEval,
-    },
-    profile: {
-      diet: user.profile.diet as DietType,
-      allergens: user.profile.allergens,
-      defaultBudget: user.profile.defaultBudget,
-    },
-    defaultAddress: {
-      id: defaultAddr.id,
-      label: defaultAddr.label,
-      city: defaultAddr.city as SupportedCity,
-      addressLine: defaultAddr.addressLine,
-      lat: defaultAddr.lat,
-      lng: defaultAddr.lng,
-    },
-    addresses: user.addresses.map((a) => ({
-      id: a.id,
-      label: a.label,
-      city: a.city as SupportedCity,
-      addressLine: a.addressLine,
-      lat: a.lat,
-      lng: a.lng,
-      isDefault: a.isDefault,
-    })),
-  };
+  setUserContextCache(userId, result);
+  return result;
 }
 
 export async function updateUserProfile(
@@ -385,6 +476,7 @@ export async function updateUserProfile(
     }
   }, { maxWait: 10000, timeout: 20000 });
 
+  invalidateUserContextCache(userId);
   return getUserContext(userId);
 }
 
@@ -418,5 +510,6 @@ export async function upsertUserAddress(
     });
   }, { maxWait: 10000, timeout: 20000 });
 
+  invalidateUserContextCache(userId);
   return getUserContext(userId);
 }

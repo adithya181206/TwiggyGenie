@@ -177,7 +177,8 @@ export const api = {
   placeOrder(
     token: string,
     confirmationId: string,
-    extraApproval = false
+    extraApproval = false,
+    payment?: { methodLabel?: string; paymentRef?: string }
   ) {
     return apiFetch<OrderView>("/api/orders", token, {
       method: "POST",
@@ -185,6 +186,8 @@ export const api = {
         confirmation_id: confirmationId,
         extra_approval: extraApproval,
         approve_from_ui: true,
+        ...(payment?.methodLabel ? { payment_method: payment.methodLabel } : {}),
+        ...(payment?.paymentRef ? { payment_ref: payment.paymentRef } : {}),
       }),
     });
   },
@@ -304,6 +307,51 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ extra_approval: extraApproval }),
       }
+    );
+  },
+
+  listDineoutVenues(
+    token: string,
+    params: { query?: string; cuisine?: string; open_only?: boolean }
+  ) {
+    const sp = new URLSearchParams();
+    if (params.query) sp.set("query", params.query);
+    if (params.cuisine) sp.set("cuisine", params.cuisine);
+    if (params.open_only) sp.set("open_only", "true");
+    return apiFetch<{ city: string; venues: Array<Record<string, unknown>> }>(
+      `/api/dineout/venues?${sp.toString()}`,
+      token
+    );
+  },
+
+  listDineoutBookings(token: string) {
+    return apiFetch<{ bookings: Array<Record<string, unknown>> }>(
+      "/api/dineout/bookings",
+      token
+    );
+  },
+
+  createDineoutBooking(
+    token: string,
+    body: {
+      restaurant_id: string;
+      party_size: number;
+      booking_date: string;
+      time_slot: string;
+      dietary_notes?: string;
+    }
+  ) {
+    return apiFetch<Record<string, unknown>>("/api/dineout/bookings", token, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  cancelDineoutBooking(token: string, bookingId: string) {
+    return apiFetch<{ cancelled: boolean; id: string; status: string }>(
+      `/api/dineout/bookings/${encodeURIComponent(bookingId)}/cancel`,
+      token,
+      { method: "POST" }
     );
   },
 };

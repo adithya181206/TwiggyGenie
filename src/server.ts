@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import { createApp } from "./app.js";
 import { disconnectPrisma } from "./db/prisma.js";
 import { assertJwtSecret } from "./domain/auth.js";
+import { warmCatalogCache } from "./domain/commerce.js";
 import {
   startOrderSimulator,
   stopOrderSimulator,
@@ -16,6 +17,9 @@ const port = Number(process.env.PORT || 3000);
 const app = createApp();
 
 startOrderSimulator();
+void warmCatalogCache().catch((err) => {
+  console.warn("Catalog warm-up failed (will load on demand):", err);
+});
 
 const server = app.listen(port, () => {
   const addr = server.address();

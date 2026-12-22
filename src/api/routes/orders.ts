@@ -57,7 +57,20 @@ ordersRouter.post("/", async (req: AuthenticatedRequest, res, next) => {
         String(req.body.confirmation_id)
       );
     }
-    const order = await placeOrder(req.auth!.userId, req.body);
+    const paymentMethod =
+      typeof req.body?.payment_method === "string"
+        ? req.body.payment_method.slice(0, 40)
+        : undefined;
+    const paymentRef =
+      typeof req.body?.payment_ref === "string"
+        ? req.body.payment_ref.slice(0, 40)
+        : undefined;
+    const paymentNote = paymentMethod
+      ? `Order placed via ${paymentMethod}${paymentRef ? ` (${paymentRef})` : ""}.`
+      : undefined;
+    const order = await placeOrder(req.auth!.userId, req.body, {
+      paymentNote,
+    });
     res.status(201).json(order);
   } catch (err) {
     next(err);

@@ -99,9 +99,24 @@ async function httpJson<T>(
   url: string,
   init: RequestInit
 ): Promise<{ status: number; data: T }> {
-  const res = await fetch(url, init);
-  const data = (await res.json().catch(() => ({}))) as T;
-  return { status: res.status, data };
+  let attempt = 0;
+  while (true) {
+    const res = await fetch(url, init);
+    const data = (await res.json().catch(() => ({}))) as T;
+    const errMsg = JSON.stringify(data);
+    if (
+      res.status >= 500 &&
+      attempt < 2 &&
+      (errMsg.includes("Can't reach database server") ||
+        errMsg.includes("P1001") ||
+        errMsg.includes("ConnectionReset"))
+    ) {
+      attempt++;
+      await sleep(2000 * attempt);
+      continue;
+    }
+    return { status: res.status, data };
+  }
 }
 
 function percentile(values: number[], p: number): number {

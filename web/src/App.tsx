@@ -9,13 +9,19 @@ import {
   Store,
   User as UserIcon,
   Users,
+  UtensilsCrossed,
 } from "lucide-react";
 import { AuthView } from "./components/AuthView.tsx";
 import { CartPanel } from "./components/CartDrawer.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { ConnectMcpView } from "./components/ConnectMcpView.tsx";
-import { GroupOrderView } from "./components/GroupOrderView.tsx";
+import { DineoutView } from "./components/DineoutView.tsx";
+import { GroupOrderView, type GroupState } from "./components/GroupOrderView.tsx";
 import { OrdersView } from "./components/OrdersView.tsx";
+import {
+  PaymentCheckoutView,
+  type CheckoutPayload,
+} from "./components/PaymentCheckoutView.tsx";
 import { ProfileModal } from "./components/ProfileModal.tsx";
 import { RestaurantsView } from "./components/RestaurantsView.tsx";
 import { api, ApiError, getApiUrl, streamGenieChat } from "./lib/api.ts";
@@ -27,7 +33,14 @@ import type {
   UserContext,
 } from "./types.ts";
 
-type TabId = "chat" | "restaurants" | "orders" | "group" | "mcp";
+type TabId =
+  | "chat"
+  | "restaurants"
+  | "dineout"
+  | "orders"
+  | "group"
+  | "mcp"
+  | "checkout";
 
 const TOKEN_STORAGE_KEY = "twiggy_genie_token";
 
@@ -61,6 +74,7 @@ export default function App() {
   const [voiceReplies, setVoiceReplies] = useState(false);
   const [usualChips, setUsualChips] = useState<string[]>([]);
   const [timePeriodLabel, setTimePeriodLabel] = useState("via /mcp");
+  const [checkout, setCheckout] = useState<CheckoutPayload | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   const loadOrders = async (tok: string) => {
@@ -374,12 +388,15 @@ export default function App() {
     }
   };
 
+  const [activePreview, setActivePreview] = useState<OrderPreview | null>(null);
+
   const handlePreviewFromUi = async (): Promise<OrderPreview | null> => {
     if (!token) return null;
     setCartBusy(true);
     setGlobalError(null);
     try {
       const preview = await api.previewOrder(token);
+      setActivePreview(preview);
       setTab("chat");
       setMobileCartOpen(false);
       setMessages((prev) => [
@@ -387,7 +404,7 @@ export default function App() {
         {
           id: `prev-${Date.now()}`,
           role: "assistant",
-          content: `Here is your order preview from ${preview.restaurant.name}. Please confirm to place the order.`,
+          content: `Here is your order preview from ${preview.restaurant.name}. Please confirm to proceed to payment.`,
           preview,
         },
       ]);
@@ -402,15 +419,83 @@ export default function App() {
     }
   };
 
-  const handleConfirmPreview = async (
+  const handleStartCheckoutFromPreview = (
     confirmationId: string,
     extraApproval: boolean
   ) => {
-    if (!token) return;
+    if (!user) return;
+    // Find preview from messages or activePreview
+    let matched: OrderPreview | null = activePreview;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].preview?.confirmation_id === confirmationId) {
+        matched = messages[i].preview!;
+        break;
+      }
+    }
+    if (!matched) {
+      // Fallback: place directly if preview metadata wasn't cached
+      void handlePlaceOrderDirectly(confirmationId, extraApproval);
+      return;
+    }
+    setCheckout({
+      kind: "single",
+      restaurantName: matched.restaurant.name,
+      city: matched.restaurant.city,
+      etaMinutes: matched.eta_minutes,
+      items: matched.itemised_bill.map((i) => ({
+        name: i.dish_name,
+        quantity: i.quantity,
+        line_total: i.line_total,
+      })),
+      total: matched.total,
+      confirmationId,
+      extraApproval,
+      deliveryAddress: user.defaultAddress.addressLine,
+    });
+    setTab("checkout");
+  };
+
+  const handleStartCheckoutFromGroup = (group: GroupState) => {
+    if (!user) return;
+    if (group.needs_extra_approval) {
+      const ok = window.confirm(
+        `Smart Circle total is ₹${group.total} (> ₹2,000). Confirm extra approval before proceeding to payment?`
+      );
+      if (!ok) return;
+    }
+    setCheckout({
+      kind: "group",
+      restaurantName: group.restaurant?.name ?? "Smart Circle",
+      city: group.city,
+      items: group.items.map((i) => ({
+        name: i.dish_name,
+        quantity: i.quantity,
+        line_total: i.line_total,
+        sublabel: `Added by ${i.participant_name}`,
+      })),
+      total: group.total,
+      shareCode: group.share_code,
+      extraApproval: group.needs_extra_approval,
+      deliveryAddress: user.defaultAddress.addressLine,
+    });
+    setTab("checkout");
+  };
+
+  const handlePlaceOrderDirectly = async (
+    confirmationId: string,
+    extraApproval: boolean,
+    payment?: { methodLabel: string; paymentRef: string }
+  ) => {
+    if (!token) throw new Error("Not authenticated.");
     setCartBusy(true);
     setGlobalError(null);
     try {
-      const order = await api.placeOrder(token, confirmationId, extraApproval);
+      const order = await api.placeOrder(
+        token,
+        confirmationId,
+        extraApproval,
+        payment
+      );
       const updatedCart = await api.getCart(token);
       setCart(updatedCart);
       await loadOrders(token);
@@ -423,10 +508,12 @@ export default function App() {
           order,
         },
       ]);
+      return order;
     } catch (err) {
-      setGlobalError(
-        err instanceof ApiError ? err.message : "Could not place order."
-      );
+      const msg =
+        err instanceof ApiError ? err.message : "Could not place order.";
+      setGlobalError(msg);
+      throw new Error(msg);
     } finally {
       setCartBusy(false);
     }
@@ -514,8 +601,9 @@ export default function App() {
             [
               ["chat", "Genie Chat", MessageSquare],
               ["restaurants", "Restaurants", Store],
+              ["dineout", "Dineout", UtensilsCrossed],
               ["orders", `Orders (${orders.length})`, Package],
-              ["group", "Group Order", Users],
+              ["group", "Smart Circle", Users],
               ["mcp", "Connect MCP", Plug],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -571,8 +659,9 @@ export default function App() {
           [
             ["chat", "Chat", MessageSquare],
             ["restaurants", "Browse", Store],
+            ["dineout", "Dineout", UtensilsCrossed],
             ["orders", "Orders", Package],
-            ["group", "Group", Users],
+            ["group", "Circle", Users],
             ["mcp", "MCP", Plug],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -636,7 +725,9 @@ export default function App() {
                     }
                   }
                 }}
-                onConfirmPreview={handleConfirmPreview}
+                onConfirmPreview={async (confirmationId, extraApproval) => {
+                  handleStartCheckoutFromPreview(confirmationId, extraApproval);
+                }}
                 onCancelPreview={(msgId) => {
                   setMessages((prev) =>
                     prev.map((m) =>
@@ -656,6 +747,8 @@ export default function App() {
             </div>
           )}
 
+          {tab === "dineout" && <DineoutView token={token} />}
+
           {tab === "orders" && (
             <div className="max-w-4xl mx-auto">
               <OrdersView
@@ -673,8 +766,38 @@ export default function App() {
               token={token}
               userId={user.user.id}
               initialShareCode={groupShareCode}
-              onOrderPlaced={() => {
-                void loadOrders(token);
+              onProceedToCheckout={handleStartCheckoutFromGroup}
+            />
+          )}
+
+          {tab === "checkout" && checkout && (
+            <PaymentCheckoutView
+              checkout={checkout}
+              onBack={() =>
+                setTab(checkout.kind === "group" ? "group" : "chat")
+              }
+              onCompletePayment={async (paymentInfo) => {
+                if (checkout.kind === "group" && checkout.shareCode) {
+                  const placed = await api.confirmGroupOrder(
+                    token,
+                    checkout.shareCode,
+                    checkout.extraApproval
+                  );
+                  await loadOrders(token);
+                  return { order_number: placed.order_number };
+                }
+                const placed = await handlePlaceOrderDirectly(
+                  checkout.confirmationId!,
+                  checkout.extraApproval,
+                  paymentInfo
+                );
+                return {
+                  order_number: placed.order_number,
+                  eta_minutes: placed.eta_minutes,
+                };
+              }}
+              onGoToOrders={() => {
+                setCheckout(null);
                 setTab("orders");
               }}
             />

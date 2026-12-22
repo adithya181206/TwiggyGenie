@@ -157,10 +157,10 @@ export function ConfirmationCard({
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {busy
-                  ? "Placing Order..."
+                  ? "Preparing Checkout..."
                   : preview.needs_extra_approval
-                    ? "Confirm Extra Approval & Place Order"
-                    : "Yes, Place Order"}
+                    ? "Confirm Extra Approval & Proceed to Pay"
+                    : "Proceed to Payment"}
               </button>
               <button
                 type="button"
