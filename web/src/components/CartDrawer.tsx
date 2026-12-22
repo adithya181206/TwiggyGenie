@@ -46,7 +46,8 @@ export function CartPanel({
             <button
               type="button"
               onClick={onCloseMobile}
-              className="lg:hidden p-1 text-slate-500 hover:text-slate-900"
+              className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              aria-label="Close cart"
             >
               <X className="w-5 h-5" />
             </button>

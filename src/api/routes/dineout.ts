@@ -4,6 +4,7 @@ import {
   createDineoutBooking,
   listDineoutBookings,
   listDineoutVenues,
+  preorderDineoutFood,
 } from "../../domain/dineout.js";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/auth.js";
 
@@ -42,6 +43,22 @@ dineoutRouter.post("/bookings", async (req: AuthenticatedRequest, res, next) => 
     next(err);
   }
 });
+
+dineoutRouter.post(
+  "/bookings/:id/preorder",
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const updated = await preorderDineoutFood(
+        req.auth!.userId,
+        String(req.params.id),
+        req.body
+      );
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 dineoutRouter.post(
   "/bookings/:id/cancel",

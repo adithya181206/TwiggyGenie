@@ -37,6 +37,9 @@ export interface OrderUpdateEventPayload {
 class OrderSimulatorBus extends EventEmitter {
   emitOrderUpdate(payload: OrderUpdateEventPayload): void {
     this.emit(`user:${payload.userId}`, payload);
+    if (payload.status === "PLACED") {
+      this.emit("order_placed", payload);
+    }
   }
 
   onUserOrderUpdate(
@@ -189,17 +192,42 @@ export async function advanceDueOrders(
 
 let timer: NodeJS.Timeout | null = null;
 let runningTick = false;
+let hasActiveOrders = true;
+let lastIdleCheckAt = 0;
+let placedListener: (() => void) | null = null;
+
+const IDLE_POLL_MS = 60_000;
 
 export function startOrderSimulator(): void {
   if (timer) return;
   const pollMs = getSimulatorPollMs();
 
+  if (!placedListener) {
+    placedListener = () => {
+      hasActiveOrders = true;
+    };
+    orderEventsBus.on("order_placed", placedListener);
+  }
+
   const tick = async () => {
     if (runningTick) return;
+    const nowMs = Date.now();
+    if (!hasActiveOrders && nowMs - lastIdleCheckAt < IDLE_POLL_MS) {
+      return;
+    }
     runningTick = true;
     try {
       await advanceDueOrders();
+      // Check if any non-terminal orders still exist; if none, back off to IDLE_POLL_MS
+      const activeCount = await getPrisma().order.count({
+        where: {
+          status: { in: ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"] },
+        },
+      });
+      hasActiveOrders = activeCount > 0;
+      lastIdleCheckAt = Date.now();
     } catch (err) {
+      lastIdleCheckAt = Date.now();
       console.error("Order simulator tick error:", err);
     } finally {
       runningTick = false;
@@ -218,5 +246,9 @@ export function stopOrderSimulator(): void {
   if (timer) {
     clearInterval(timer);
     timer = null;
+  }
+  if (placedListener) {
+    orderEventsBus.off("order_placed", placedListener);
+    placedListener = null;
   }
 }

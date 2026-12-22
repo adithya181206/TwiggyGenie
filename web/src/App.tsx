@@ -58,7 +58,7 @@ export default function App() {
   const [booting, setBooting] = useState(Boolean(token));
   const [tab, setTab] = useState<TabId>(groupShareCode ? "group" : "chat");
   const [profileOpen, setProfileOpen] = useState(false);
-  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
 
   const [cart, setCart] = useState<CartView | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
@@ -248,7 +248,14 @@ export default function App() {
             );
           },
           onCart(nextCart) {
-            setCart(nextCart);
+            setCart((prev) => {
+              if ((prev?.items.length ?? 0) === 0 && nextCart.items.length > 0) {
+                setCartOpen(true);
+              } else if (nextCart.items.length === 0) {
+                setCartOpen(false);
+              }
+              return nextCart;
+            });
           },
           onPreview(preview) {
             setMessages((prev) =>
@@ -344,7 +351,12 @@ export default function App() {
         mode: "add",
         replace_restaurant: replaceRestaurant,
       });
-      setCart(updated);
+      setCart((prev) => {
+        if ((prev?.items.length ?? 0) === 0 && updated.items.length > 0) {
+          setCartOpen(true);
+        }
+        return updated;
+      });
     } catch (err) {
       if (err instanceof ApiError && err.code === "RESTAURANT_CONFLICT") {
         throw err;
@@ -368,6 +380,9 @@ export default function App() {
         mode: "set",
       });
       setCart(updated);
+      if (updated.items.length === 0) {
+        setCartOpen(false);
+      }
     } catch (err) {
       setGlobalError(
         err instanceof ApiError ? err.message : "Failed to update quantity."
@@ -383,6 +398,7 @@ export default function App() {
     try {
       const cleared = await api.clearCart(token);
       setCart(cleared);
+      setCartOpen(false);
     } finally {
       setCartBusy(false);
     }
@@ -398,7 +414,7 @@ export default function App() {
       const preview = await api.previewOrder(token);
       setActivePreview(preview);
       setTab("chat");
-      setMobileCartOpen(false);
+      setCartOpen(false);
       setMessages((prev) => [
         ...prev,
         {
@@ -626,11 +642,25 @@ export default function App() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setMobileCartOpen(true)}
-            className="lg:hidden relative px-2.5 py-1.5 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+            onClick={() => setCartOpen((v) => !v)}
+            className={`relative px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              cartItemCount > 0
+                ? "bg-orange-500 border-orange-500 text-white shadow-2xs"
+                : "bg-orange-50 border-orange-200 text-orange-700 hover:bg-orange-100"
+            }`}
+            title="Open Cart"
           >
             <ShoppingBag className="w-4 h-4" />
-            <span>{cartItemCount}</span>
+            <span className="hidden sm:inline">Cart</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[11px] font-bold ${
+                cartItemCount > 0
+                  ? "bg-white text-orange-600"
+                  : "bg-orange-200/70 text-orange-800"
+              }`}
+            >
+              {cartItemCount}
+            </span>
           </button>
 
           <button
@@ -810,24 +840,18 @@ export default function App() {
           )}
         </main>
 
-        {/* Desktop Live Cart Sidebar */}
-        <aside className="hidden lg:block w-80 xl:w-96 shrink-0 h-full">
-          <CartPanel
-            cart={cart}
-            loading={cartBusy}
-            onUpdateQty={handleUpdateCartQty}
-            onClear={handleClearCart}
-            onPreview={async () => {
-              await handlePreviewFromUi();
-            }}
-          />
-        </aside>
       </div>
 
-      {/* Mobile Cart Drawer */}
-      {mobileCartOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 bg-slate-900/40 flex justify-end">
-          <div className="w-80 max-w-full h-full">
+      {/* Slide-over Live Cart Drawer (closed until items added or Cart icon clicked) */}
+      {cartOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-2xs flex justify-end"
+          onClick={() => setCartOpen(false)}
+        >
+          <div
+            className="w-80 sm:w-96 max-w-full h-full shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <CartPanel
               cart={cart}
               loading={cartBusy}
@@ -836,7 +860,7 @@ export default function App() {
               onPreview={async () => {
                 await handlePreviewFromUi();
               }}
-              onCloseMobile={() => setMobileCartOpen(false)}
+              onCloseMobile={() => setCartOpen(false)}
             />
           </div>
         </div>

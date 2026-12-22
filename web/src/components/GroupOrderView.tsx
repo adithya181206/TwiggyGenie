@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import {
   CheckCircle2,
   Copy,
   Link2,
   Minus,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -91,6 +93,8 @@ export function GroupOrderView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showQr, setShowQr] = useState(true);
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
 
   const loadGroup = async (code: string, quiet = false) => {
     if (!quiet) setLoading(true);
@@ -213,6 +217,20 @@ export function GroupOrderView({
   const shareUrl = group
     ? `${window.location.origin}/group/${group.share_code}`
     : "";
+
+  useEffect(() => {
+    if (!shareUrl) {
+      setQrDataUrl("");
+      return;
+    }
+    void QRCode.toDataURL(shareUrl, {
+      width: 200,
+      margin: 1,
+      color: { dark: "#0f172a", light: "#ffffff" },
+    })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(""));
+  }, [shareUrl]);
 
   // Compute per-member split for Smart Circle summary
   const memberTotals = new Map<string, number>();
@@ -371,6 +389,18 @@ export function GroupOrderView({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowQr((v) => !v)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
+                    showQr
+                      ? "bg-orange-500 border-orange-500 text-white"
+                      : "bg-white border-slate-200 text-slate-700"
+                  }`}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  {showQr ? "Hide QR" : "Show QR"}
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     void navigator.clipboard.writeText(shareUrl);
                     setCopied(true);
@@ -390,6 +420,47 @@ export function GroupOrderView({
                 </button>
               </div>
             </div>
+
+            {showQr && (
+              <div className="rounded-xl border border-orange-200 bg-orange-50/40 p-3.5 flex flex-col sm:flex-row items-center gap-4">
+                {qrDataUrl && (
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR code to join Smart Circle ${group.share_code}`}
+                    className="w-28 h-28 rounded-xl border border-orange-200 bg-white p-1.5 shrink-0"
+                  />
+                )}
+                <div className="space-y-1.5 text-xs min-w-0 flex-1">
+                  <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <QrCode className="w-4 h-4 text-orange-500" />
+                    Easy Join via QR Code or Direct Link
+                  </p>
+                  <p className="text-slate-600">
+                    Friends can scan this QR code on their phone or open the
+                    link below to join with their own diet and allergies:
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={shareUrl}
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(shareUrl);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 2000);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-orange-500 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      {copied ? "Copied!" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="rounded-xl bg-orange-50/70 border border-orange-100 p-3 text-xs space-y-1">
               <p className="font-semibold text-orange-800 flex items-center gap-1.5">

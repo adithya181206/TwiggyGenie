@@ -273,17 +273,19 @@ model GroupItem {
 }
 
 model DineoutBooking {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  bookingCode  String   @unique @map("booking_code")
-  userId       String   @map("user_id") @db.Uuid
-  restaurantId String   @map("restaurant_id")
-  partySize    Int      @map("party_size")
-  bookingDate  String   @map("booking_date")
-  timeSlot     String   @map("time_slot")
-  offerLabel   String   @map("offer_label")
-  dietaryNotes String   @default("") @map("dietary_notes")
-  status       String   @default("CONFIRMED")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingCode   String   @unique @map("booking_code")
+  userId        String   @map("user_id") @db.Uuid
+  restaurantId  String   @map("restaurant_id")
+  partySize     Int      @map("party_size")
+  bookingDate   String   @map("booking_date")
+  timeSlot      String   @map("time_slot")
+  offerLabel    String   @map("offer_label")
+  dietaryNotes  String   @default("") @map("dietary_notes")
+  preorderItems Json?    @map("preorder_items")
+  preorderTotal Int?     @map("preorder_total")
+  status        String   @default("CONFIRMED")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)

@@ -16,6 +16,18 @@ const CreateBookingSchema = z.object({
   dietary_notes: z.string().trim().max(240).optional(),
 });
 
+const PreorderSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        dish_id: z.string().trim().min(1),
+        quantity: z.number().int().min(1).max(20),
+      })
+    )
+    .min(1)
+    .max(30),
+});
+
 function deriveDineoutOffer(priceBand: number, rating: number): {
   discountPct: number;
   offerLabel: string;
@@ -169,6 +181,8 @@ export async function createDineoutBooking(userId: string, rawInput: unknown) {
     time_slot: booking.timeSlot,
     offer_label: booking.offerLabel,
     dietary_notes: booking.dietaryNotes,
+    preorder_items: booking.preorderItems ?? [],
+    preorder_total: booking.preorderTotal ?? 0,
     status: booking.status,
     created_at: booking.createdAt.toISOString(),
   };
@@ -197,9 +211,100 @@ export async function listDineoutBookings(userId: string) {
     time_slot: b.timeSlot,
     offer_label: b.offerLabel,
     dietary_notes: b.dietaryNotes,
+    preorder_items: b.preorderItems ?? [],
+    preorder_total: b.preorderTotal ?? 0,
     status: b.status,
     created_at: b.createdAt.toISOString(),
   }));
+}
+
+export async function preorderDineoutFood(
+  userId: string,
+  bookingId: string,
+  rawInput: unknown
+) {
+  const parsedId = z.string().uuid().safeParse(bookingId);
+  if (!parsedId.success) {
+    throw new DomainError("NOT_FOUND", "Booking not found.");
+  }
+  const input = PreorderSchema.parse(rawInput);
+  const ctx = await getUserContext(userId);
+  const prisma = getPrisma();
+
+  const booking = await prisma.dineoutBooking.findFirst({
+    where: { id: parsedId.data, userId },
+    include: { restaurant: { include: { dishes: true } } },
+  });
+  if (!booking) {
+    throw new DomainError("NOT_FOUND", "Booking not found.");
+  }
+  if (booking.status !== "CONFIRMED") {
+    throw new DomainError(
+      "CONFLICT",
+      "Cannot pre-order food for a cancelled reservation."
+    );
+  }
+
+  const dishMap = new Map(booking.restaurant.dishes.map((d) => [d.id, d]));
+  let total = 0;
+  const snapshot = input.items.map((reqItem) => {
+    const dish = dishMap.get(reqItem.dish_id);
+    if (!dish) {
+      throw new DomainError(
+        "VALIDATION_ERROR",
+        `Dish ${reqItem.dish_id} does not belong to ${sanitizeName(booking.restaurant.name)}.`
+      );
+    }
+    const safety = checkDishSafety(
+      dish,
+      ctx.profile.diet,
+      ctx.profile.allergens
+    );
+    if (!safety.safe) {
+      throw new DomainError(
+        "ALLERGEN_VIOLATION",
+        `Cannot pre-order ${sanitizeName(dish.name)}: ${safety.reasons.join("; ")}`
+      );
+    }
+    const lineTotal = dish.price * reqItem.quantity;
+    total += lineTotal;
+    return {
+      dish_id: dish.id,
+      dish_name: sanitizeName(dish.name),
+      quantity: reqItem.quantity,
+      unit_price: dish.price,
+      line_total: lineTotal,
+    };
+  });
+
+  const updated = await prisma.dineoutBooking.update({
+    where: { id: booking.id },
+    data: {
+      preorderItems: snapshot,
+      preorderTotal: total,
+    },
+    include: { restaurant: true },
+  });
+
+  return {
+    id: updated.id,
+    booking_code: updated.bookingCode,
+    restaurant: {
+      id: updated.restaurant.id,
+      name: sanitizeName(updated.restaurant.name),
+      city: updated.restaurant.city,
+      cuisine: updated.restaurant.cuisine,
+    },
+    party_size: updated.partySize,
+    booking_date: updated.bookingDate,
+    time_slot: updated.timeSlot,
+    offer_label: updated.offerLabel,
+    dietary_notes: updated.dietaryNotes,
+    preorder_items: snapshot,
+    preorder_total: total,
+    status: updated.status,
+    created_at: updated.createdAt.toISOString(),
+  };
 }
 
 export async function cancelDineoutBooking(userId: string, bookingId: string) {

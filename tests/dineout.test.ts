@@ -72,6 +72,56 @@ describe.skipIf(!hasDb)("Dineout table booking and dietary safety", () => {
     expect(bookRes.body.dietary_notes).toContain("veg");
     expect(bookRes.body.dietary_notes).toContain("peanut");
 
+    // Pre-order safe food for the reserved table
+    const venueDishes = await getPrisma().dish.findMany({
+      where: { restaurantId: firstVenue.id },
+      orderBy: { price: "asc" },
+    });
+    const safeDish = venueDishes.find(
+      (d) =>
+        d.vegType === "veg" &&
+        Array.isArray(d.allergens) &&
+        !(d.allergens as string[]).includes("peanut"),
+    );
+    expect(safeDish).toBeTruthy();
+
+    const preorderRes = await request(app)
+      .post(`/api/dineout/bookings/${bookRes.body.id}/preorder`)
+      .set("Authorization", `Bearer ${tokenA}`)
+      .send({
+        items: [{ dish_id: safeDish!.id, quantity: 2 }],
+      });
+    expect(preorderRes.status).toBe(200);
+    expect(preorderRes.body.preorder_total).toBe(safeDish!.price * 2);
+    expect(preorderRes.body.preorder_items).toHaveLength(1);
+    expect(preorderRes.body.preorder_items[0].dish_id).toBe(safeDish!.id);
+    expect(preorderRes.body.preorder_items[0].quantity).toBe(2);
+
+    // Unsafe dish pre-order is blocked by diet/allergen rules
+    const unsafeDish = venueDishes.find(
+      (d) =>
+        d.vegType !== "veg" ||
+        (Array.isArray(d.allergens) && (d.allergens as string[]).includes("peanut")),
+    );
+    if (unsafeDish) {
+      const blockedPreorder = await request(app)
+        .post(`/api/dineout/bookings/${bookRes.body.id}/preorder`)
+        .set("Authorization", `Bearer ${tokenA}`)
+        .send({
+          items: [{ dish_id: unsafeDish.id, quantity: 1 }],
+        });
+      expect(blockedPreorder.status).toBe(400);
+    }
+
+    // Cross-user pre-order fails with 404
+    const crossPreorder = await request(app)
+      .post(`/api/dineout/bookings/${bookRes.body.id}/preorder`)
+      .set("Authorization", `Bearer ${tokenB}`)
+      .send({
+        items: [{ dish_id: safeDish!.id, quantity: 1 }],
+      });
+    expect(crossPreorder.status).toBe(404);
+
     // Cross-user cancellation fails with 404
     const crossCancel = await request(app)
       .post(`/api/dineout/bookings/${bookRes.body.id}/cancel`)

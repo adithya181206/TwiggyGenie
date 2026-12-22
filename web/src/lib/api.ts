@@ -354,6 +354,18 @@ export const api = {
       { method: "POST" }
     );
   },
+
+  preorderDineoutFood(
+    token: string,
+    bookingId: string,
+    items: Array<{ dish_id: string; quantity: number }>
+  ) {
+    return apiFetch<Record<string, unknown>>(
+      `/api/dineout/bookings/${encodeURIComponent(bookingId)}/preorder`,
+      token,
+      { method: "POST", body: JSON.stringify({ items }) }
+    );
+  },
 };
 
 export interface ChatStreamCallbacks {
