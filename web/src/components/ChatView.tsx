@@ -111,6 +111,7 @@ const SUGGESTED_PROMPTS = [
 const CHAT_LANGUAGES = [
   { code: "auto", label: "Auto (Any Language)", speech: "en-IN" },
   { code: "English", label: "English", speech: "en-IN" },
+  { code: "Tenglish", label: "Tenglish (Telugu + Eng)", speech: "en-IN" },
   { code: "Hindi / Hinglish", label: "हिंदी / Hinglish", speech: "hi-IN" },
   { code: "Telugu", label: "తెలుగు (Telugu)", speech: "te-IN" },
   { code: "Tamil", label: "தமிழ் (Tamil)", speech: "ta-IN" },
@@ -122,6 +123,30 @@ const CHAT_LANGUAGES = [
   { code: "Spanish", label: "Español", speech: "es-ES" },
   { code: "French", label: "Français", speech: "fr-FR" },
 ] as const;
+
+type SpeechRecognitionLike = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: (ev: {
+    resultIndex?: number;
+    results: ArrayLike<
+      ArrayLike<{ transcript: string }> & { isFinal?: boolean }
+    >;
+  }) => void;
+  onerror: (ev?: { error?: string }) => void;
+  onend: () => void;
+  start: () => void;
+  stop: () => void;
+};
+
+function cancelSpeechOutput() {
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+const WAKE_WORD_REGEX = /\b(?:hello|helo)\s+ge(?:nie|ni|ny|anie|ney)\b/i;
 
 export function ChatView({
   messages,
@@ -161,7 +186,17 @@ export function ChatView({
 }) {
   const [input, setInput] = useState("");
   const [listening, setListening] = useState(false);
+  const [wakeMode, setWakeMode] = useState(false);
+  const [wakeCapturing, setWakeCapturing] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const manualRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const wakeRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const wakeSilenceTimerRef = useRef<number | null>(null);
+  const ttsSpeakingRef = useRef(false);
+  const onSendRef = useRef(onSendMessage);
+  onSendRef.current = onSendMessage;
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -171,7 +206,188 @@ export function ChatView({
     CHAT_LANGUAGES.find((l) => l.code === preferredLanguage) ??
     CHAT_LANGUAGES[0];
 
+  useEffect(() => {
+    const onTtsStart = () => {
+      ttsSpeakingRef.current = true;
+    };
+    const onTtsEnd = () => {
+      ttsSpeakingRef.current = false;
+    };
+    window.addEventListener("twiggy-tts-start", onTtsStart);
+    window.addEventListener("twiggy-tts-end", onTtsEnd);
+    return () => {
+      window.removeEventListener("twiggy-tts-start", onTtsStart);
+      window.removeEventListener("twiggy-tts-end", onTtsEnd);
+    };
+  }, []);
+
+  // Continuous "Hello Genie" wake-word listener when enabled
+  useEffect(() => {
+    if (!wakeMode) {
+      if (wakeSilenceTimerRef.current) {
+        window.clearTimeout(wakeSilenceTimerRef.current);
+        wakeSilenceTimerRef.current = null;
+      }
+      setWakeCapturing(false);
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore stop errors
+      }
+      wakeRecRef.current = null;
+      return;
+    }
+
+    const SR =
+      (window as unknown as { SpeechRecognition?: new () => unknown })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => unknown })
+        .webkitSpeechRecognition;
+    if (!SR) {
+      alert(
+        'Hands-free "Hello Genie" voice mode requires a browser supporting Web Speech API (Chrome/Edge).'
+      );
+      setWakeMode(false);
+      return;
+    }
+
+    let cancelled = false;
+    let activeCapture = false;
+    let lastCommand = "";
+    let processedIndex = 0;
+
+    const dispatchCapturedCommand = (cmd: string) => {
+      const cleaned = cmd.trim();
+      activeCapture = false;
+      lastCommand = "";
+      setWakeCapturing(false);
+      if (wakeSilenceTimerRef.current) {
+        window.clearTimeout(wakeSilenceTimerRef.current);
+        wakeSilenceTimerRef.current = null;
+      }
+      if (cleaned && !sendingRef.current) {
+        cancelSpeechOutput();
+        setInput("");
+        void onSendRef.current(cleaned);
+      }
+    };
+
+    const startWakeRec = () => {
+      if (cancelled) return;
+      const rec = new SR() as SpeechRecognitionLike;
+      rec.lang = currentLangMeta.speech;
+      rec.continuous = true;
+      rec.interimResults = true;
+      processedIndex = 0;
+
+      rec.onresult = (ev) => {
+        if (ttsSpeakingRef.current && !activeCapture) {
+          // Ignore speaker echo unless user says "Hello Genie" to barge-in
+          let latestTxt = "";
+          for (let i = ev.resultIndex ?? 0; i < ev.results.length; i++) {
+            latestTxt += " " + (ev.results[i]?.[0]?.transcript ?? "");
+          }
+          if (!WAKE_WORD_REGEX.test(latestTxt)) return;
+        }
+
+        let transcript = "";
+        for (let i = processedIndex; i < ev.results.length; i++) {
+          transcript += " " + (ev.results[i]?.[0]?.transcript ?? "");
+        }
+        transcript = transcript.trim();
+        if (!transcript) return;
+
+        if (!activeCapture) {
+          const match = WAKE_WORD_REGEX.exec(transcript);
+          if (match) {
+            cancelSpeechOutput();
+            activeCapture = true;
+            setWakeCapturing(true);
+            const afterWake = transcript
+              .slice(match.index + match[0].length)
+              .replace(/^[\s,.:;!?-]+/, "");
+            lastCommand = afterWake;
+            setInput(afterWake);
+          }
+        } else {
+          // If wake word appears again inside buffer, use text after last wake word
+          const match = WAKE_WORD_REGEX.exec(transcript);
+          const cmd = match
+            ? transcript
+                .slice(match.index + match[0].length)
+                .replace(/^[\s,.:;!?-]+/, "")
+            : transcript;
+          lastCommand = cmd;
+          setInput(cmd);
+        }
+
+        if (activeCapture && lastCommand.trim()) {
+          if (wakeSilenceTimerRef.current) {
+            window.clearTimeout(wakeSilenceTimerRef.current);
+          }
+          const latestChunk = ev.results[ev.results.length - 1];
+          const delay = latestChunk?.isFinal ? 950 : 1600;
+          wakeSilenceTimerRef.current = window.setTimeout(() => {
+            processedIndex = ev.results.length;
+            dispatchCapturedCommand(lastCommand);
+          }, delay);
+        }
+      };
+
+      rec.onerror = () => {
+        // Recover on transient no-speech errors while wake mode stays active
+      };
+      rec.onend = () => {
+        if (!cancelled) {
+          if (activeCapture && lastCommand.trim()) {
+            dispatchCapturedCommand(lastCommand);
+          }
+          window.setTimeout(() => {
+            if (!cancelled) startWakeRec();
+          }, 250);
+        }
+      };
+
+      wakeRecRef.current = rec;
+      try {
+        rec.start();
+      } catch {
+        // ignore double-start
+      }
+    };
+
+    startWakeRec();
+
+    return () => {
+      cancelled = true;
+      if (wakeSilenceTimerRef.current) {
+        window.clearTimeout(wakeSilenceTimerRef.current);
+        wakeSilenceTimerRef.current = null;
+      }
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore stop errors
+      }
+      wakeRecRef.current = null;
+      setWakeCapturing(false);
+    };
+  }, [wakeMode, currentLangMeta.speech]);
+
   const handleVoiceInput = () => {
+    // Always stop ongoing Genie voice output when Mic is toggled
+    cancelSpeechOutput();
+
+    if (listening) {
+      try {
+        manualRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      return;
+    }
+
     const SR =
       (window as unknown as { SpeechRecognition?: new () => unknown })
         .SpeechRecognition ||
@@ -181,25 +397,53 @@ export function ChatView({
       alert("Voice input requires a browser supporting Web Speech API (Chrome/Edge).");
       return;
     }
-    const recognition = new SR() as {
-      lang: string;
-      interimResults: boolean;
-      onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-      onerror: () => void;
-      onend: () => void;
-      start: () => void;
-    };
+
+    if (wakeMode) {
+      setWakeMode(false);
+    }
+
+    const recognition = new SR() as SpeechRecognitionLike;
     recognition.lang = currentLangMeta.speech;
-    recognition.interimResults = false;
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    manualRecRef.current = recognition;
     setListening(true);
+
+    let captured = "";
+    let sent = false;
+    const submitCaptured = () => {
+      if (sent) return;
+      const finalCmd = captured.replace(WAKE_WORD_REGEX, "").trim();
+      if (finalCmd && !sendingRef.current) {
+        sent = true;
+        cancelSpeechOutput();
+        setInput("");
+        void onSendRef.current(finalCmd);
+      }
+    };
+
     recognition.onresult = (ev) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript;
-      if (transcript) {
-        setInput(transcript);
+      let full = "";
+      for (let i = 0; i < ev.results.length; i++) {
+        full += " " + (ev.results[i]?.[0]?.transcript ?? "");
+      }
+      captured = full.trim();
+      setInput(captured.replace(WAKE_WORD_REGEX, "").trim());
+      const last = ev.results[ev.results.length - 1];
+      if (last?.isFinal && captured.trim()) {
+        try {
+          recognition.stop();
+        } catch {
+          // ignore
+        }
+        submitCaptured();
       }
     };
     recognition.onerror = () => setListening(false);
-    recognition.onend = () => setListening(false);
+    recognition.onend = () => {
+      setListening(false);
+      submitCaptured();
+    };
     recognition.start();
   };
 
@@ -207,6 +451,7 @@ export function ChatView({
     e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || sending) return;
+    cancelSpeechOutput();
     setInput("");
     await onSendMessage(trimmed);
   };
@@ -228,10 +473,37 @@ export function ChatView({
             {timePeriodLabel}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={onToggleVoiceReplies}
+            onClick={() => {
+              cancelSpeechOutput();
+              setWakeMode((v) => !v);
+            }}
+            className={`text-xs font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 transition cursor-pointer ${
+              wakeMode
+                ? wakeCapturing
+                  ? "bg-emerald-600 text-white border-emerald-600 animate-pulse"
+                  : "bg-orange-500 text-white border-orange-500"
+                : "bg-white text-slate-600 border-slate-200 hover:border-orange-300"
+            }`}
+            title='Hands-free mode: say "Hello Genie" followed by your command'
+          >
+            <Mic className="w-3.5 h-3.5" />
+            {wakeMode
+              ? wakeCapturing
+                ? "Listening Command..."
+                : '"Hello Genie": ON'
+              : '"Hello Genie" Mic'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (voiceReplies) {
+                cancelSpeechOutput();
+              }
+              onToggleVoiceReplies();
+            }}
             className={`text-xs font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 transition cursor-pointer ${
               voiceReplies
                 ? "bg-orange-500 text-white border-orange-500"
@@ -430,7 +702,11 @@ export function ChatView({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           disabled={sending}
-          placeholder="Ask Genie in any language (English, हिंदी, తెలుగు, தமிழ், Hinglish...) to order safely"
+          placeholder={
+            wakeCapturing
+              ? 'Heard "Hello Genie" — speak your full command...'
+              : 'Ask Genie in any language (English, Tenglish, हिंदी, తెలుగు...) or say "Hello Genie"'
+          }
           className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 disabled:bg-slate-50"
         />
         <button

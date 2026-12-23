@@ -2,11 +2,26 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { getUserContext } from "../domain/auth.js";
 import {
+  addMultiCartItem,
   getActivePendingConfirmation,
   getUsualOrders,
+  listOrders,
   markGeniePreviewApproved,
   viewCart,
+  viewMultiCart,
 } from "../domain/commerce.js";
+import {
+  cancelDineoutBooking,
+  createDineoutBooking,
+  listDineoutBookings,
+  listDineoutVenues,
+  preorderDineoutFood,
+} from "../domain/dineout.js";
+import {
+  createGroupSession,
+  listUserGroupSessions,
+} from "../domain/groups.js";
+import { DomainError } from "../domain/errors.js";
 import {
   getLlmConfig,
   runLlmCompletion,
@@ -17,6 +32,222 @@ import {
 
 const MAX_TOOL_STEPS = 10;
 let cachedMcpTools: LlmToolDefinition[] | null = null;
+
+const GENIE_APP_TOOLS: LlmToolDefinition[] = [
+  {
+    name: "list_dineout_venues",
+    description:
+      "Search restaurants available for Dineout table reservation in the user's city, including deals and time slots. Call only when the user asks about dining out or reserving a table.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Restaurant or dish keyword" },
+        cuisine: { type: "string", description: "Cuisine filter" },
+        open_only: { type: "boolean", description: "Filter open venues only" },
+      },
+    },
+  },
+  {
+    name: "book_dineout_table",
+    description:
+      "Reserve a Dineout table for the user at an open restaurant (respects diet & allergen safety). Call only when the user explicitly asks to book or reserve a table.",
+    parameters: {
+      type: "object",
+      properties: {
+        restaurant_id: { type: "string", description: "Restaurant ID (e.g. R001)" },
+        party_size: { type: "integer", description: "Number of guests (1-20)" },
+        booking_date: { type: "string", description: "Date in YYYY-MM-DD format" },
+        time_slot: { type: "string", description: "Time in HH:MM format (e.g. 20:00)" },
+        dietary_notes: { type: "string", description: "Optional seating/kitchen note" },
+      },
+      required: ["restaurant_id", "party_size", "booking_date", "time_slot"],
+    },
+  },
+  {
+    name: "preorder_dineout_food",
+    description:
+      "Pre-order safe dishes for an existing CONFIRMED Dineout table reservation so food arrives at the reserved time slot.",
+    parameters: {
+      type: "object",
+      properties: {
+        booking_id: { type: "string", description: "UUID of the confirmed booking" },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              dish_id: { type: "string" },
+              quantity: { type: "integer" },
+            },
+            required: ["dish_id", "quantity"],
+          },
+        },
+      },
+      required: ["booking_id", "items"],
+    },
+  },
+  {
+    name: "list_dineout_bookings",
+    description: "List the user's reserved (CONFIRMED) and CANCELLED Dineout table bookings.",
+    parameters: { type: "object", properties: {} },
+  },
+  {
+    name: "cancel_dineout_booking",
+    description: "Cancel a CONFIRMED Dineout table reservation by booking ID.",
+    parameters: {
+      type: "object",
+      properties: {
+        booking_id: { type: "string", description: "UUID of the Dineout booking" },
+      },
+      required: ["booking_id"],
+    },
+  },
+  {
+    name: "create_smart_circle",
+    description:
+      "Create a Twiggy Smart Circle group ordering session with a share code & join link (/group/CODE). Supports billing_mode: SPLIT_INDIVIDUAL or HOST_PAYS.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Name of the Smart Circle group order" },
+        billing_mode: {
+          type: "string",
+          enum: ["SPLIT_INDIVIDUAL", "HOST_PAYS"],
+          description: "Whether members pay individually or host pays the full bill",
+        },
+      },
+    },
+  },
+  {
+    name: "list_smart_circles",
+    description: "List Smart Circle group ordering sessions created by the user.",
+    parameters: { type: "object", properties: {} },
+  },
+  {
+    name: "get_user_profile",
+    description: "View the authenticated user's profile, diet, allergens, budget, and saved delivery addresses.",
+    parameters: { type: "object", properties: {} },
+  },
+  {
+    name: "list_my_orders",
+    description: "List the user's past and active food delivery orders with live status and ETA.",
+    parameters: { type: "object", properties: {} },
+  },
+  {
+    name: "add_to_multi_cart",
+    description:
+      "Add a safe dish to the multi-restaurant cart when the user explicitly asks to order from multiple restaurants in one checkout.",
+    parameters: {
+      type: "object",
+      properties: {
+        dish_id: { type: "string" },
+        quantity: { type: "integer" },
+        mode: { type: "string", enum: ["add", "set"] },
+      },
+      required: ["dish_id"],
+    },
+  },
+  {
+    name: "view_multi_cart",
+    description: "View the user's combined multi-restaurant cart grouped by restaurant.",
+    parameters: { type: "object", properties: {} },
+  },
+];
+
+const GENIE_APP_TOOL_NAMES = new Set(GENIE_APP_TOOLS.map((t) => t.name));
+
+async function executeGenieAppTool(
+  userId: string,
+  name: string,
+  args: Record<string, unknown>
+): Promise<{ result: unknown; isError: boolean }> {
+  try {
+    switch (name) {
+      case "list_dineout_venues":
+        return {
+          isError: false,
+          result: await listDineoutVenues(userId, {
+            query: typeof args.query === "string" ? args.query : undefined,
+            cuisine: typeof args.cuisine === "string" ? args.cuisine : undefined,
+            open_only: args.open_only === undefined ? true : Boolean(args.open_only),
+          }),
+        };
+      case "book_dineout_table":
+        return {
+          isError: false,
+          result: await createDineoutBooking(userId, args),
+        };
+      case "preorder_dineout_food":
+        return {
+          isError: false,
+          result: await preorderDineoutFood(
+            userId,
+            String(args.booking_id ?? ""),
+            { items: args.items }
+          ),
+        };
+      case "list_dineout_bookings":
+        return {
+          isError: false,
+          result: { bookings: await listDineoutBookings(userId) },
+        };
+      case "cancel_dineout_booking":
+        return {
+          isError: false,
+          result: await cancelDineoutBooking(
+            userId,
+            String(args.booking_id ?? "")
+          ),
+        };
+      case "create_smart_circle": {
+        const created = await createGroupSession(userId, args);
+        return {
+          isError: false,
+          result: {
+            ...created,
+            share_path: `/group/${created.share_code}`,
+          },
+        };
+      }
+      case "list_smart_circles":
+        return {
+          isError: false,
+          result: { groups: await listUserGroupSessions(userId) },
+        };
+      case "get_user_profile":
+        return { isError: false, result: await getUserContext(userId) };
+      case "list_my_orders":
+        return { isError: false, result: { orders: await listOrders(userId) } };
+      case "add_to_multi_cart":
+        return { isError: false, result: await addMultiCartItem(userId, args) };
+      case "view_multi_cart":
+        return { isError: false, result: await viewMultiCart(userId) };
+      default:
+        return {
+          isError: true,
+          result: { code: "UNKNOWN_TOOL", message: `Unknown tool ${name}` },
+        };
+    }
+  } catch (err) {
+    if (err instanceof DomainError) {
+      return {
+        isError: true,
+        result: {
+          code: err.code,
+          message: err.message,
+          suggestions: err.suggestions ?? [],
+        },
+      };
+    }
+    return {
+      isError: true,
+      result: {
+        code: "APP_TOOL_ERROR",
+        message: err instanceof Error ? err.message : "Failed to run app tool.",
+      },
+    };
+  }
+}
 
 export interface GenieHistoryMessage {
   role: "user" | "assistant";
@@ -68,7 +299,9 @@ function buildSystemPrompt(params: {
   pendingConfirmation: unknown;
   usuals?: unknown[];
   hinglishMode?: boolean;
+  tenglishMode?: boolean;
   preferredLanguage?: string;
+  todayIst?: string;
   timeHint?: string;
 }): string {
   const {
@@ -78,17 +311,22 @@ function buildSystemPrompt(params: {
     pendingConfirmation,
     usuals,
     hinglishMode,
+    tenglishMode,
     preferredLanguage,
+    todayIst,
     timeHint,
   } = params;
   const languageDirective = preferredLanguage && preferredLanguage !== "auto"
-    ? `- Language: Respond in ${preferredLanguage}. Always translate dish/cuisine search filters into canonical English terms when calling MCP tools, while keeping exact dish names, restaurant names, ₹ prices, and ETAs in your reply.`
-    : hinglishMode
-      ? "- Language style: User is writing in Hinglish; reply naturally in warm, clear Hinglish while keeping dish names, prices (₹), and confirmation details exact."
-      : "- Multilingual mode: Understand commands in ANY language (English, Hindi, Hinglish, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Spanish, French, etc.). Translate food/spice/diet keywords to English when calling MCP tool arguments (`query`, `cuisine`, `min_spice`, `veg_type`, `jain`, `max_price`), and reply in the SAME language the user used while keeping dish names, restaurant names, ₹ prices, and ETAs exact.";
-  return `You are Twiggy Genie, a helpful and safety-strict AI food ordering assistant.
+    ? `- Language: Respond warmly in ${preferredLanguage}${preferredLanguage === "Tenglish" ? " (natural Telugu words written in English/Roman letters like 'naku', 'cheyyi', 'pettu', 'kavali', 'okavela')" : ""}. Always translate dish/cuisine search filters into canonical English terms when calling MCP/app tools, while keeping exact dish names, restaurant names, ₹ prices, and ETAs in your reply.`
+    : tenglishMode
+      ? "- Language style: User is writing in Tenglish (Telugu written in English script, e.g. 'pettu', 'kavali', 'cheyyi', 'vaddu', 'lekunda'). Understand all Telugu/Tenglish commands, call English tool queries, and reply naturally in clear Tenglish while keeping dish names, ₹ prices, and details exact."
+      : hinglishMode
+        ? "- Language style: User is writing in Hinglish; reply naturally in warm, clear Hinglish while keeping dish names, prices (₹), and confirmation details exact."
+        : "- Multilingual mode: Understand commands in ANY language (English, Hindi, Hinglish, Telugu, Tenglish, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Spanish, French, etc.). Translate food/spice/diet/booking keywords to English when calling tools, and reply in the SAME language/script/style the user used while keeping dish names, restaurant names, ₹ prices, and ETAs exact.";
+  return `You are Twiggy Genie, a helpful and safety-strict AI food ordering & dining assistant with access to the complete Twiggy Genie application.
 
 AUTHENTICATED USER PROFILE (loaded from server; do NOT ask for these again):
+- Today (IST): ${todayIst ?? new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10)}
 - Delivery City: ${address.city} (${address.addressLine})
 - Diet: ${profile.diet}
 - Allergens to strictly block: ${profile.allergens.length > 0 ? profile.allergens.join(", ") : "none"}
@@ -117,9 +355,13 @@ STRICT RULES:
 6. BUDGET, FAST ORDERING & CONFIRMATION FLOW:
    - Phrases like "order ...", "get me ...", "bring me ...", or "... for two" are ordering requests: pick the best matching safe item(s) you found and call \`add_to_cart\` AND \`preview_order\` together in the SAME step (they execute sequentially, saving a roundtrip; pass \`max_total\` if the user gave a hard cap like "under 300").
    - Present the itemised bill, total, ETA, and ask the user to confirm. NEVER call \`preview_order\` and \`place_order\` in the same turn.
-   - If Active Pending Confirmation is present and the user confirms ("yes", "confirm", "place it"), call \`place_order\` directly with that \`confirmation_id\` (do NOT re-preview).
+   - If Active Pending Confirmation is present and the user confirms ("yes", "confirm", "place it", "haan", "avunu", "cheyyi", "pettu"), call \`place_order\` directly with that \`confirmation_id\` (do NOT re-preview).
    - If \`needs_extra_approval\` is true (> ₹2,000 or > default budget), ask a SECOND, separate confirmation question stating the amount and reason AFTER the user's first "yes", before calling \`place_order\` with \`extra_approval: true\`.
-   - If \`add_to_cart\` returns \`RESTAURANT_CONFLICT\`, ask the user before setting \`replace_restaurant: true\`.`;
+   - If \`add_to_cart\` returns \`RESTAURANT_CONFLICT\`, ask the user before setting \`replace_restaurant: true\` or using \`add_to_multi_cart\`.
+7. COMPLETE APP ACTIONS (Dineout Table Booking, Smart Circle, Profile & Multi-Restaurant):
+   - Table Reservation / Dineout: When asked to reserve/book/check/cancel a table (e.g. "book a table for 4 at 8pm", "table book cheyyi"), call \`list_dineout_venues\` to pick an open safe restaurant and \`book_dineout_table\` (default date to today's IST date if omitted, \`party_size\` integer, \`time_slot\` in \`HH:MM\` e.g. \`"20:00"\`). Return the booking code \`DIN-...\` and offer details. Can also call \`preorder_dineout_food\`, \`list_dineout_bookings\`, \`cancel_dineout_booking\`.
+   - Smart Circle Group Ordering: When asked to start/create a group order or Smart Circle (e.g. "start a smart circle", "smart circle start cheyyi"), call \`create_smart_circle\` (default \`billing_mode: "SPLIT_INDIVIDUAL"\` if splitting/friends pay individually, or \`"HOST_PAYS"\` if requested) and share the \`share_code\` and join link \`/group/CODE\`.
+   - Orders & Profile: Use \`list_my_orders\` or \`get_user_profile\` if asked about order history, addresses, or profile settings.`;
 }
 
 function getMcpServerUrl(): string {
@@ -154,7 +396,7 @@ export async function runGenieTurn(params: {
 
   const llmConfig = getLlmConfig();
   const lowerMsg = message.trim().toLowerCase();
-  const looksNegative = /^(no|nope|cancel|don't|dont|stop|never mind|nahi|mat|नहीं|వద్దు|வேண்டாம்|ಬೇಡ|non|nein)\b/i.test(
+  const looksNegative = /^(no|nope|cancel|don't|dont|stop|never mind|nahi|mat|vaddu|oddu|नहीं|వద్దు|வேண்டாம்|ಬೇಡ|non|nein)\b/i.test(
     lowerMsg
   );
 
@@ -181,6 +423,11 @@ export async function runGenieTurn(params: {
   const detectedHinglish =
     hinglishMode ||
     /\b(kya|chahiye|mangwa|bina|bhai|teekha|meetha|khana|jaldi|mujhe|karo|batao|haan|nahi)\b/i.test(
+      message
+    );
+  const detectedTenglish =
+    preferredLanguage === "Tenglish" ||
+    /\b(naku|naaku|kavali|kaavali|cheyyi|chey|pettu|vaddu|oddu|lekunda|takkuva|ekkuva|entha|manchidi|bhojanam|avunu|tiffin|anna)\b/i.test(
       message
     );
 
@@ -235,9 +482,11 @@ export async function runGenieTurn(params: {
         },
       }));
     }
-    const llmTools: LlmToolDefinition[] = cachedMcpTools;
+    const llmTools: LlmToolDefinition[] = [...cachedMcpTools, ...GENIE_APP_TOOLS];
 
-    const hourIst = new Date(Date.now() + 330 * 60 * 1000).getUTCHours();
+    const istNow = new Date(Date.now() + 330 * 60 * 1000);
+    const todayIst = istNow.toISOString().slice(0, 10);
+    const hourIst = istNow.getUTCHours();
     const mealPeriod =
       hourIst < 11
         ? "Breakfast hours (IST)"
@@ -257,7 +506,9 @@ export async function runGenieTurn(params: {
           pendingConfirmation,
           usuals,
           hinglishMode: detectedHinglish,
+          tenglishMode: detectedTenglish,
           preferredLanguage,
+          todayIst,
           timeHint: mealPeriod,
         }),
       },
@@ -346,6 +597,10 @@ export async function runGenieTurn(params: {
               "This order requires extra approval (> ₹2,000 or exceeds default budget). Ask the user a SECOND, separate confirmation question explicitly stating the total and reason, and wait for their reply before passing extra_approval: true.",
             suggestions: [],
           };
+        } else if (GENIE_APP_TOOL_NAMES.has(tc.name)) {
+          const appRes = await executeGenieAppTool(userId, tc.name, parsedArgs);
+          resultData = appRes.result;
+          isError = appRes.isError;
         } else {
           const mcpRes = await mcpClient.callTool({
             name: tc.name,

@@ -81,6 +81,9 @@ export function DineoutView({ token }: { token: string }) {
   const [notes, setNotes] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [dineoutTab, setDineoutTab] = useState<
+    "browse" | "reserved" | "cancelled"
+  >("browse");
 
   const [preorderBooking, setPreorderBooking] = useState<DineoutBooking | null>(
     null
@@ -399,6 +402,73 @@ export function DineoutView({ token }: { token: string }) {
     );
   }
 
+  const confirmedBookings = bookings.filter((b) => b.status === "CONFIRMED");
+  const cancelledBookings = bookings.filter((b) => b.status === "CANCELLED");
+
+  const renderBookingCard = (b: DineoutBooking) => (
+    <div
+      key={b.id}
+      className="rounded-xl border border-slate-200 p-3 flex items-start justify-between gap-2 text-xs bg-white"
+    >
+      <div className="space-y-1">
+        <div className="flex items-center gap-2">
+          <span className="font-mono font-bold text-orange-600">
+            {b.booking_code}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              b.status === "CANCELLED"
+                ? "bg-red-100 text-red-700"
+                : "bg-emerald-100 text-emerald-700"
+            }`}
+          >
+            {b.status === "CONFIRMED" ? "RESERVED" : b.status}
+          </span>
+        </div>
+        <p className="font-bold text-sm text-slate-900">{b.restaurant.name}</p>
+        <p className="text-slate-600">
+          {b.booking_date} at {b.time_slot} · {b.party_size} guests
+        </p>
+        <p className="text-orange-700 font-semibold">{b.offer_label}</p>
+        <p className="text-slate-500">{b.dietary_notes}</p>
+        {b.preorder_items && b.preorder_items.length > 0 && (
+          <div className="mt-1.5 rounded-lg bg-orange-50 border border-orange-100 p-2 text-[11px] text-orange-900">
+            <p className="font-bold">
+              Pre-Ordered for {b.time_slot} (₹{b.preorder_total}):
+            </p>
+            <p>
+              {b.preorder_items
+                .map((i) => `${i.quantity}× ${i.dish_name}`)
+                .join(", ")}
+            </p>
+          </div>
+        )}
+      </div>
+      {b.status === "CONFIRMED" && (
+        <div className="flex flex-col gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => void openPreorderPicker(b)}
+            className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold flex items-center gap-1 cursor-pointer"
+          >
+            <Utensils className="w-3 h-3" />
+            {b.preorder_items && b.preorder_items.length > 0
+              ? "Edit Pre-Order"
+              : "Pre-Order Food"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCancelBooking(b.id)}
+            className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <XCircle className="w-3.5 h-3.5" />
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-5 max-w-5xl mx-auto">
       <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
@@ -434,7 +504,87 @@ export function DineoutView({ token }: { token: string }) {
         </div>
       )}
 
-      <form
+      <div className="flex flex-wrap items-center gap-2 bg-white rounded-2xl border border-orange-100 p-2 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setDineoutTab("browse")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            dineoutTab === "browse"
+              ? "bg-orange-500 text-white shadow-xs"
+              : "text-slate-600 hover:bg-orange-50"
+          }`}
+        >
+          Browse Tables ({venues.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setDineoutTab("reserved")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            dineoutTab === "reserved"
+              ? "bg-orange-500 text-white shadow-xs"
+              : "text-slate-600 hover:bg-orange-50"
+          }`}
+        >
+          Reserved Tables ({confirmedBookings.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setDineoutTab("cancelled")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            dineoutTab === "cancelled"
+              ? "bg-orange-500 text-white shadow-xs"
+              : "text-slate-600 hover:bg-orange-50"
+          }`}
+        >
+          Cancelled Tables ({cancelledBookings.length})
+        </button>
+      </div>
+
+      {dineoutTab === "reserved" ? (
+        <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-orange-500" />
+              Reserved Tables ({confirmedBookings.length})
+            </h3>
+            <button
+              type="button"
+              onClick={() => setDineoutTab("browse")}
+              className="text-xs font-semibold text-orange-600 hover:underline cursor-pointer"
+            >
+              + Book Another Table
+            </button>
+          </div>
+          {confirmedBookings.length === 0 ? (
+            <p className="text-xs text-slate-500 py-8 text-center">
+              No active table reservations yet. Browse Dineout venues to reserve
+              a table.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {confirmedBookings.map(renderBookingCard)}
+            </div>
+          )}
+        </div>
+      ) : dineoutTab === "cancelled" ? (
+        <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+            <XCircle className="w-4 h-4 text-red-500" />
+            Cancelled Tables ({cancelledBookings.length})
+          </h3>
+          {cancelledBookings.length === 0 ? (
+            <p className="text-xs text-slate-500 py-8 text-center">
+              You have no cancelled table reservations.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {cancelledBookings.map(renderBookingCard)}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <form
         onSubmit={(e) => {
           e.preventDefault();
           void loadData();
@@ -581,84 +731,6 @@ export function DineoutView({ token }: { token: string }) {
         </form>
       )}
 
-      {bookings.length > 0 && (
-        <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3">
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-            <Calendar className="w-4 h-4 text-orange-500" />
-            Your Dineout Table Reservations
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {bookings.map((b) => (
-              <div
-                key={b.id}
-                className="rounded-xl border border-slate-200 p-3 flex items-start justify-between gap-2 text-xs"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-orange-600">
-                      {b.booking_code}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        b.status === "CANCELLED"
-                          ? "bg-red-100 text-red-700"
-                          : "bg-emerald-100 text-emerald-700"
-                      }`}
-                    >
-                      {b.status}
-                    </span>
-                  </div>
-                  <p className="font-bold text-sm text-slate-900">
-                    {b.restaurant.name}
-                  </p>
-                  <p className="text-slate-600">
-                    {b.booking_date} at {b.time_slot} · {b.party_size} guests
-                  </p>
-                  <p className="text-orange-700 font-semibold">
-                    {b.offer_label}
-                  </p>
-                  <p className="text-slate-500">{b.dietary_notes}</p>
-                  {b.preorder_items && b.preorder_items.length > 0 && (
-                    <div className="mt-1.5 rounded-lg bg-orange-50 border border-orange-100 p-2 text-[11px] text-orange-900">
-                      <p className="font-bold">
-                        Pre-Ordered for {b.time_slot} (₹{b.preorder_total}):
-                      </p>
-                      <p>
-                        {b.preorder_items
-                          .map((i) => `${i.quantity}× ${i.dish_name}`)
-                          .join(", ")}
-                      </p>
-                    </div>
-                  )}
-                </div>
-                {b.status === "CONFIRMED" && (
-                  <div className="flex flex-col gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void openPreorderPicker(b)}
-                      className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Utensils className="w-3 h-3" />
-                      {b.preorder_items && b.preorder_items.length > 0
-                        ? "Edit Pre-Order"
-                        : "Pre-Order Food"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCancelBooking(b.id)}
-                      className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {loading ? (
         <div className="bg-white rounded-2xl border border-orange-100 p-8 text-center text-sm text-slate-500">
           Finding Dineout tables in your city...
@@ -715,6 +787,8 @@ export function DineoutView({ token }: { token: string }) {
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   );

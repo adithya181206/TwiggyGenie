@@ -228,6 +228,10 @@ export default function App() {
 
   const handleSendMessage = async (text: string) => {
     if (!token || sendingChat) return;
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      window.dispatchEvent(new Event("twiggy-tts-end"));
+    }
     setGlobalError(null);
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `asst-${Date.now()}`;
@@ -319,8 +323,17 @@ export default function App() {
             void api.getMultiCart(token).then(setMultiCart).catch(() => {});
             if (voiceReplies && "speechSynthesis" in window && result.reply) {
               window.speechSynthesis.cancel();
-              const utter = new SpeechSynthesisUtterance(result.reply.slice(0, 260));
+              const utter = new SpeechSynthesisUtterance(result.reply.slice(0, 500));
               utter.lang = speechLocale;
+              utter.onstart = () => {
+                window.dispatchEvent(new Event("twiggy-tts-start"));
+              };
+              utter.onend = () => {
+                window.dispatchEvent(new Event("twiggy-tts-end"));
+              };
+              utter.onerror = () => {
+                window.dispatchEvent(new Event("twiggy-tts-end"));
+              };
               window.speechSynthesis.speak(utter);
             }
             setMessages((prev) =>
