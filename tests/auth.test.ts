@@ -124,6 +124,70 @@ describe("Auth, eval token, and profile contract", () => {
       expect(patchRes.body.profile.defaultBudget).toBe(800);
     }
   );
+
+  it.skipIf(!hasDb)(
+    "supports minimal name+password signup, name login, email completion, and multiple addresses",
+    async () => {
+      const uniqueName = `Diner-${crypto.randomUUID().slice(0, 8)}`;
+      const minSignup = await request(app)
+        .post("/api/auth/signup")
+        .send({
+          name: uniqueName,
+          password: "Password123!",
+        });
+      expect(minSignup.status).toBe(201);
+      expect(minSignup.body.token).toBeTruthy();
+      expect(minSignup.body.user.user.name).toBe(uniqueName);
+      createdUserIds.push(minSignup.body.user.user.id);
+
+      // Login using name (not email)
+      const nameLogin = await request(app)
+        .post("/api/auth/login")
+        .send({
+          identifier: uniqueName,
+          password: "Password123!",
+        });
+      expect(nameLogin.status).toBe(200);
+      const token = nameLogin.body.token as string;
+
+      // Later complete profile with real email + second address
+      const realEmail = `completed-${crypto.randomUUID().slice(0, 8)}@twiggy.test`;
+      const profileUpdate = await request(app)
+        .patch("/api/profile")
+        .set("Authorization", `Bearer ${token}`)
+        .send({ email: realEmail, diet: "jain", allergens: ["milk"] });
+      expect(profileUpdate.status).toBe(200);
+      expect(profileUpdate.body.user.email).toBe(realEmail);
+      expect(profileUpdate.body.profile.allergens).toEqual(["dairy"]);
+
+      const addrRes = await request(app)
+        .put("/api/profile/address")
+        .set("Authorization", `Bearer ${token}`)
+        .send({
+          label: "Work",
+          city: "Mumbai",
+          addressLine: "BKC Tower 2, Bandra East",
+        });
+      expect(addrRes.status).toBe(200);
+      expect(addrRes.body.addresses.length).toBe(2);
+      expect(addrRes.body.defaultAddress.label).toBe("Work");
+
+      const firstAddr = addrRes.body.addresses.find(
+        (a: { label: string }) => a.label !== "Work"
+      );
+      const switchDefault = await request(app)
+        .post(`/api/profile/address/${firstAddr.id}/default`)
+        .set("Authorization", `Bearer ${token}`);
+      expect(switchDefault.status).toBe(200);
+      expect(switchDefault.body.defaultAddress.id).toBe(firstAddr.id);
+
+      const delAddr = await request(app)
+        .delete(`/api/profile/address/${firstAddr.id}`)
+        .set("Authorization", `Bearer ${token}`);
+      expect(delAddr.status).toBe(200);
+      expect(delAddr.body.addresses.length).toBe(1);
+    }
+  );
 });
 
 afterAll(async () => {

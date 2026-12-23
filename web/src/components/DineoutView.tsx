@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowLeft,
   Ban,
   Calendar,
   CheckCircle2,
@@ -85,6 +86,8 @@ export function DineoutView({ token }: { token: string }) {
     null
   );
   const [preorderMenu, setPreorderMenu] = useState<DishSummary[]>([]);
+  const [preorderSearch, setPreorderSearch] = useState("");
+  const [preorderSafeOnly, setPreorderSafeOnly] = useState(false);
   const [preorderQty, setPreorderQty] = useState<Record<string, number>>({});
   const [preorderLoading, setPreorderLoading] = useState(false);
   const [preorderSaving, setPreorderSaving] = useState(false);
@@ -149,6 +152,7 @@ export function DineoutView({ token }: { token: string }) {
 
   const openPreorderPicker = async (booking: DineoutBooking) => {
     setPreorderBooking(booking);
+    setPreorderSearch("");
     setPreorderLoading(true);
     setError(null);
     const initialMap: Record<string, number> = {};
@@ -210,6 +214,190 @@ export function DineoutView({ token }: { token: string }) {
       );
     }
   };
+
+  // Dedicated full-page Table Pre-Order view (other restaurants are hidden)
+  if (preorderBooking) {
+    const filteredPreorderMenu = preorderMenu.filter((d) => {
+      if (preorderSafeOnly && d.safe === false) return false;
+      if (
+        preorderSearch.trim() &&
+        !d.name.toLowerCase().includes(preorderSearch.trim().toLowerCase())
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const selectedTotal = preorderMenu.reduce(
+      (sum, d) => sum + d.price * (preorderQty[d.id] ?? 0),
+      0
+    );
+    const selectedCount = Object.values(preorderQty).reduce((s, q) => s + q, 0);
+
+    return (
+      <div className="space-y-4 max-w-5xl mx-auto">
+        <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                setPreorderBooking(null);
+                setError(null);
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/20 hover:bg-white/30 px-3 py-1.5 rounded-xl cursor-pointer mb-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Dineout
+            </button>
+            <h2 className="text-xl font-bold">
+              Pre-Order Food · {preorderBooking.restaurant.name}
+            </h2>
+            <p className="text-xs text-orange-50">
+              Booking <span className="font-mono font-bold">{preorderBooking.booking_code}</span>{" "}
+              · {preorderBooking.booking_date} at {preorderBooking.time_slot} ·{" "}
+              {preorderBooking.party_size} guests · {preorderBooking.offer_label}
+            </p>
+          </div>
+          <div className="rounded-xl bg-white/15 px-3.5 py-2 text-xs font-semibold">
+            Kitchen prepares your order for {preorderBooking.time_slot}
+          </div>
+        </div>
+
+        {error && (
+          <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
+        <div className="bg-white rounded-2xl border border-orange-200 p-4 sm:p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={preorderSearch}
+                onChange={(e) => setPreorderSearch(e.target.value)}
+                placeholder={`Search ${preorderBooking.restaurant.name} menu...`}
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={preorderSafeOnly}
+                onChange={(e) => setPreorderSafeOnly(e.target.checked)}
+                className="accent-orange-500"
+              />
+              Safe dishes only
+            </label>
+          </div>
+
+          {preorderLoading ? (
+            <p className="text-sm text-slate-500 py-8 text-center">
+              Loading menu for {preorderBooking.restaurant.name}...
+            </p>
+          ) : filteredPreorderMenu.length === 0 ? (
+            <p className="text-sm text-slate-500 py-8 text-center">
+              No dishes matched your filter at {preorderBooking.restaurant.name}.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredPreorderMenu.map((d) => {
+                const blocked = d.safe === false;
+                const qty = preorderQty[d.id] ?? 0;
+                return (
+                  <div
+                    key={d.id}
+                    className={`rounded-xl border p-3.5 flex items-center justify-between gap-2 ${
+                      blocked
+                        ? "bg-slate-50 border-slate-200 opacity-70"
+                        : "bg-white border-orange-100"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 truncate">
+                        {d.name}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        ₹{d.price} · {d.veg_type.toUpperCase()}
+                        {d.jain_friendly ? " · Jain" : ""}
+                      </p>
+                      {d.allergens.length > 0 && (
+                        <p className="text-[11px] text-slate-400">
+                          Allergens: {d.allergens.join(", ")}
+                        </p>
+                      )}
+                      {d.blocked_reason && (
+                        <p className="text-[11px] text-red-600 font-semibold flex items-center gap-1 mt-0.5">
+                          <Ban className="w-3 h-3 shrink-0" />
+                          {d.blocked_reason}
+                        </p>
+                      )}
+                    </div>
+                    {!blocked && (
+                      <div className="flex items-center border border-orange-200 rounded-lg overflow-hidden shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreorderQty((prev) => ({
+                              ...prev,
+                              [d.id]: Math.max(0, (prev[d.id] ?? 0) - 1),
+                            }))
+                          }
+                          className="p-1.5 hover:bg-orange-50 text-orange-700 cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-2.5 text-xs font-bold">{qty}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreorderQty((prev) => ({
+                              ...prev,
+                              [d.id]: (prev[d.id] ?? 0) + 1,
+                            }))
+                          }
+                          className="p-1.5 hover:bg-orange-50 text-orange-700 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+            <div className="text-sm font-bold text-slate-900">
+              {selectedCount} dish{selectedCount === 1 ? "" : "es"} selected · Total:{" "}
+              <span className="text-orange-600">₹{selectedTotal}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPreorderBooking(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Skip for Now
+              </button>
+              <button
+                type="button"
+                disabled={preorderSaving}
+                onClick={() => void handleSavePreorder()}
+                className="px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Utensils className="w-3.5 h-3.5" />
+                {preorderSaving
+                  ? "Saving Pre-Order..."
+                  : `Confirm Pre-Order for ${preorderBooking.time_slot}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 max-w-5xl mx-auto">
@@ -391,123 +579,6 @@ export function DineoutView({ token }: { token: string }) {
               : `Confirm Table Reservation (${selectedVenue.discount_pct}% Off)`}
           </button>
         </form>
-      )}
-
-      {preorderBooking && (
-        <div className="bg-white rounded-2xl border-2 border-orange-300 p-5 shadow-md space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">
-                Table Pre-Order · Arrives by {preorderBooking.time_slot}
-              </span>
-              <h3 className="text-base font-bold text-slate-900 mt-1">
-                Pre-Order Food for {preorderBooking.restaurant.name} (
-                {preorderBooking.booking_code})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Dishes below are filtered for your diet & allergies so your
-                meal is served right as you reach your table on{" "}
-                {preorderBooking.booking_date}.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPreorderBooking(null)}
-              className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
-            >
-              Close
-            </button>
-          </div>
-
-          {preorderLoading ? (
-            <p className="text-sm text-slate-500 py-4">Loading safe menu...</p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto pr-1">
-              {preorderMenu.map((d) => {
-                const blocked = d.safe === false;
-                const qty = preorderQty[d.id] ?? 0;
-                return (
-                  <div
-                    key={d.id}
-                    className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${
-                      blocked
-                        ? "bg-slate-50 border-slate-200 opacity-70"
-                        : "bg-white border-orange-100"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-900 truncate">
-                        {d.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        ₹{d.price} · {d.veg_type.toUpperCase()}
-                      </p>
-                      {d.blocked_reason && (
-                        <p className="text-[10px] text-red-600 font-semibold flex items-center gap-1 mt-0.5">
-                          <Ban className="w-3 h-3 shrink-0" />
-                          {d.blocked_reason}
-                        </p>
-                      )}
-                    </div>
-                    {!blocked && (
-                      <div className="flex items-center border border-orange-200 rounded-lg overflow-hidden shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPreorderQty((prev) => ({
-                              ...prev,
-                              [d.id]: Math.max(0, (prev[d.id] ?? 0) - 1),
-                            }))
-                          }
-                          className="p-1.5 hover:bg-orange-50 text-orange-700 cursor-pointer"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="px-2 text-xs font-bold">{qty}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPreorderQty((prev) => ({
-                              ...prev,
-                              [d.id]: (prev[d.id] ?? 0) + 1,
-                            }))
-                          }
-                          className="p-1.5 hover:bg-orange-50 text-orange-700 cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-            <div className="text-sm font-bold text-slate-900">
-              Pre-Order Total:{" "}
-              <span className="text-orange-600">
-                ₹
-                {preorderMenu.reduce(
-                  (sum, d) => sum + d.price * (preorderQty[d.id] ?? 0),
-                  0
-                )}
-              </span>
-            </div>
-            <button
-              type="button"
-              disabled={preorderSaving}
-              onClick={() => void handleSavePreorder()}
-              className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Utensils className="w-3.5 h-3.5" />
-              {preorderSaving
-                ? "Saving Pre-Order..."
-                : `Confirm Pre-Order for ${preorderBooking.time_slot}`}
-            </button>
-          </div>
-        </div>
       )}
 
       {bookings.length > 0 && (

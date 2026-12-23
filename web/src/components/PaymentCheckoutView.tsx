@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 
 export interface CheckoutPayload {
-  kind: "single" | "group";
+  kind: "single" | "group" | "group_share" | "multi";
   restaurantName: string;
   city: string;
   etaMinutes?: number;
@@ -24,6 +24,7 @@ export interface CheckoutPayload {
   total: number;
   confirmationId?: string;
   shareCode?: string;
+  participantId?: string;
   extraApproval: boolean;
   deliveryAddress: string;
 }

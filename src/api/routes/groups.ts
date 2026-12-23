@@ -5,8 +5,10 @@ import {
   getGroupByShareCode,
   joinGroupSession,
   listUserGroupSessions,
+  payParticipantShare,
   placeGroupOrderAsOwner,
   searchGroupDishes,
+  updateGroupBillingMode,
 } from "../../domain/groups.js";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/auth.js";
 
@@ -65,6 +67,35 @@ groupsRouter.post("/:shareCode/items", async (req, res, next) => {
   try {
     const result = await addGroupItem(String(req.params.shareCode), req.body);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+groupsRouter.patch(
+  "/:shareCode/billing-mode",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const group = await updateGroupBillingMode(
+        req.auth!.userId,
+        String(req.params.shareCode),
+        req.body
+      );
+      res.json(group);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+groupsRouter.post("/:shareCode/pay-share", async (req, res, next) => {
+  try {
+    const result = await payParticipantShare(
+      String(req.params.shareCode),
+      req.body
+    );
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }

@@ -269,6 +269,52 @@ describe.skipIf(!hasDb)("Commerce API, guardrails, confirmations, and simulator"
     expect(cancelled.cancelled).toBe(true);
     expect(cancelled.order.status).toBe("CANCELLED");
   });
+
+  it("supports multi-restaurant basket ordering across multiple restaurants", async () => {
+    const prisma = getPrisma();
+    const { token } = await createIsolatedUser({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+    });
+
+    const otherOpenDish = await prisma.dish.findFirstOrThrow({
+      where: {
+        vegType: "veg",
+        allergens: { equals: [] },
+        restaurant: { isOpen: true, id: { not: "R001" } },
+      },
+    });
+
+    const first = await request(app)
+      .post("/api/cart/multi/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ dish_id: "D0001", quantity: 1 });
+    expect(first.status).toBe(200);
+    expect(first.body.restaurant_count).toBe(1);
+
+    const second = await request(app)
+      .post("/api/cart/multi/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ dish_id: otherOpenDish.id, quantity: 1 });
+    expect(second.status).toBe(200);
+    expect(second.body.restaurant_count).toBe(2);
+    expect(second.body.grand_total).toBe(343 + otherOpenDish.price);
+
+    const placed = await request(app)
+      .post("/api/orders/multi-place")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ payment_method: "UPI (PhonePe)", payment_ref: "PAY-MULTI-1" });
+    expect(placed.status).toBe(201);
+    expect(placed.body.orders).toHaveLength(2);
+    expect(placed.body.grand_total).toBe(343 + otherOpenDish.price);
+
+    const afterCart = await request(app)
+      .get("/api/cart/multi")
+      .set("Authorization", `Bearer ${token}`);
+    expect(afterCart.status).toBe(200);
+    expect(afterCart.body.total_items).toBe(0);
+  });
 });
 
 afterAll(async () => {

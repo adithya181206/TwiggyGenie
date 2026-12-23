@@ -12,7 +12,9 @@ import {
   addGroupItem,
   createGroupSession,
   joinGroupSession,
+  payParticipantShare,
   placeGroupOrderAsOwner,
+  updateGroupBillingMode,
 } from "../src/domain/groups.js";
 
 dotenv.config();
@@ -82,6 +84,64 @@ describe.skipIf(!hasDb)("Phase 8 bonuses: group ordering, usuals, and time-of-da
     const tod = await getTimeOfDaySuggestions(ownerId);
     expect(tod.city).toBe("Bengaluru");
     expect(tod.suggestions.length).toBeGreaterThan(0);
+  });
+
+  it("supports Smart Circle individual split billing so members pay only their own share", async () => {
+    const ownerRes = await request(app).post("/api/eval/token").send({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+    });
+    const ownerToken = ownerRes.body.token as string;
+    const ownerId = verifyAuthToken(ownerToken).sub;
+    createdUserIds.push(ownerId);
+
+    const group = await createGroupSession(ownerId, {
+      title: "Split Dinner",
+      billing_mode: "HOST_PAYS",
+    });
+    expect(group.billing_mode).toBe("HOST_PAYS");
+
+    const switched = await updateGroupBillingMode(ownerId, group.share_code, {
+      billing_mode: "SPLIT_INDIVIDUAL",
+    });
+    expect(switched.billing_mode).toBe("SPLIT_INDIVIDUAL");
+
+    const friend = await joinGroupSession(group.share_code, {
+      display_name: "Kiran",
+      diet: "veg",
+      allergens: [],
+    });
+
+    await addGroupItem(group.share_code, {
+      participant_id: group.participants[0].id,
+      dish_id: "D0001",
+      quantity: 1,
+    });
+    const withBoth = await addGroupItem(group.share_code, {
+      participant_id: friend.participant_id,
+      dish_id: "D0001",
+      quantity: 2,
+    });
+    expect(withBoth.total).toBe(343 * 3);
+
+    // Friend pays only their share (2x = ₹686); circle stays OPEN until host pays too
+    const friendPay = await payParticipantShare(group.share_code, {
+      participant_id: friend.participant_id,
+      payment_method: "UPI (Google Pay)",
+      payment_ref: "PAY-TEST-1",
+    });
+    expect(friendPay.paid_amount).toBe(686);
+    expect(friendPay.group.status).toBe("OPEN");
+
+    // Host pays their own share (1x = ₹343); circle completes to ORDERED
+    const hostPay = await payParticipantShare(group.share_code, {
+      participant_id: group.participants[0].id,
+      payment_method: "Card •••• 4242",
+      payment_ref: "PAY-TEST-2",
+    });
+    expect(hostPay.paid_amount).toBe(343);
+    expect(hostPay.group.status).toBe("ORDERED");
   });
 });
 

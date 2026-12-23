@@ -20,6 +20,7 @@ const ChatRequestSchema = z.object({
     .default([]),
   extraApprovalConfirmed: z.boolean().optional(),
   hinglishMode: z.boolean().optional(),
+  preferredLanguage: z.string().trim().max(40).optional(),
 });
 
 agentRouter.post("/chat", async (req: AuthenticatedRequest, res) => {
@@ -47,6 +48,7 @@ agentRouter.post("/chat", async (req: AuthenticatedRequest, res) => {
         history: parsed.data.history,
         extraApprovalConfirmed: parsed.data.extraApprovalConfirmed,
         hinglishMode: parsed.data.hinglishMode,
+        preferredLanguage: parsed.data.preferredLanguage,
       });
       res.json(result);
     } catch (err) {
@@ -78,6 +80,7 @@ agentRouter.post("/chat", async (req: AuthenticatedRequest, res) => {
       history: parsed.data.history,
       extraApprovalConfirmed: parsed.data.extraApprovalConfirmed,
       hinglishMode: parsed.data.hinglishMode,
+      preferredLanguage: parsed.data.preferredLanguage,
       onEvent: (ev) => {
         sendEvent(ev.type, ev);
       },

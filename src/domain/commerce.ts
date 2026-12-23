@@ -1879,3 +1879,523 @@ export async function getTimeOfDaySuggestions(userId: string) {
     suggestions: suggestions.slice(0, 6),
   };
 }
+
+const MultiCartItemInputSchema = z.object({
+  dish_id: z.string().trim().min(1),
+  quantity: z.number().int().min(0).max(50).default(1),
+  mode: z.enum(["add", "set"]).default("add"),
+});
+
+const MultiPlaceOrdersSchema = z.object({
+  extra_approval: z.boolean().optional(),
+  payment_method: z.string().trim().max(60).optional(),
+  payment_ref: z.string().trim().max(60).optional(),
+});
+
+export async function viewMultiCart(userId: string) {
+  const prisma = getPrisma();
+  const [ctx, primaryCart, extraItems] = await Promise.all([
+    getUserContext(userId),
+    viewCart(userId),
+    prisma.multiCartItem.findMany({
+      where: { userId },
+      include: { restaurant: true, dish: true },
+      orderBy: [{ restaurantId: "asc" }, { dishId: "asc" }],
+    }),
+  ]);
+
+  const bucketMap = new Map<
+    string,
+    {
+      restaurant: {
+        id: string;
+        name: string;
+        city: string;
+        cuisine: string;
+        open_now: boolean;
+      };
+      items: Array<{
+        dish_id: string;
+        name: string;
+        veg_type: "veg" | "egg" | "nonveg";
+        jain_friendly: boolean;
+        spice_level: number;
+        allergens: string[];
+        quantity: number;
+        unit_price: number;
+        line_total: number;
+        prep_minutes: number;
+        source: "primary" | "multi";
+      }>;
+      subtotal: number;
+      max_prep: number;
+      lat: number;
+      lng: number;
+      eta_minutes: number;
+    }
+  >();
+
+  if (primaryCart.restaurant && primaryCart.items.length > 0) {
+    const restRow = getCachedRestaurant(primaryCart.restaurant.id);
+    bucketMap.set(primaryCart.restaurant.id, {
+      restaurant: {
+        id: primaryCart.restaurant.id,
+        name: primaryCart.restaurant.name,
+        city: primaryCart.restaurant.city,
+        cuisine: primaryCart.restaurant.cuisine,
+        open_now: primaryCart.restaurant.open_now,
+      },
+      items: primaryCart.items.map((i) => ({
+        ...i,
+        source: "primary" as const,
+      })),
+      subtotal: primaryCart.total,
+      max_prep: Math.max(...primaryCart.items.map((i) => i.prep_minutes)),
+      lat: restRow?.lat ?? ctx.defaultAddress.lat,
+      lng: restRow?.lng ?? ctx.defaultAddress.lng,
+      eta_minutes: primaryCart.eta_minutes ?? 25,
+    });
+  }
+
+  for (const row of extraItems) {
+    const r = row.restaurant;
+    let bucket = bucketMap.get(r.id);
+    if (!bucket) {
+      bucket = {
+        restaurant: {
+          id: r.id,
+          name: sanitizeName(r.name),
+          city: r.city,
+          cuisine: r.cuisine,
+          open_now: isRestaurantOpenNow(r),
+        },
+        items: [],
+        subtotal: 0,
+        max_prep: 0,
+        lat: r.lat,
+        lng: r.lng,
+        eta_minutes: 0,
+      };
+      bucketMap.set(r.id, bucket);
+    }
+    const existingItem = bucket.items.find((i) => i.dish_id === row.dishId);
+    const lineTotal = row.dish.price * row.quantity;
+    if (existingItem) {
+      existingItem.quantity += row.quantity;
+      existingItem.line_total += lineTotal;
+    } else {
+      bucket.items.push({
+        dish_id: row.dishId,
+        name: sanitizeName(row.dish.name),
+        veg_type: row.dish.vegType as "veg" | "egg" | "nonveg",
+        jain_friendly: row.dish.jainFriendly,
+        spice_level: row.dish.spiceLevel,
+        allergens: row.dish.allergens,
+        quantity: row.quantity,
+        unit_price: row.dish.price,
+        line_total: lineTotal,
+        prep_minutes: row.dish.prepMinutes,
+        source: "multi",
+      });
+    }
+    bucket.subtotal += lineTotal;
+    if (row.dish.prepMinutes > bucket.max_prep) {
+      bucket.max_prep = row.dish.prepMinutes;
+    }
+  }
+
+  const buckets = [...bucketMap.values()].map((b) => ({
+    restaurant: b.restaurant,
+    items: b.items,
+    subtotal: b.subtotal,
+    eta_minutes: calculateEtaMinutes(
+      b.max_prep,
+      b.lat,
+      b.lng,
+      ctx.defaultAddress.lat,
+      ctx.defaultAddress.lng
+    ),
+  }));
+
+  const grandTotal = buckets.reduce((s, b) => s + b.subtotal, 0);
+  const totalItems = buckets.reduce(
+    (s, b) => s + b.items.reduce((isum, i) => isum + i.quantity, 0),
+    0
+  );
+  const budgetEval = evaluateBudgetAndApproval({
+    totalAmount: grandTotal,
+    defaultBudget: ctx.profile.defaultBudget,
+  });
+
+  return {
+    primary_cart: primaryCart,
+    buckets,
+    restaurant_count: buckets.length,
+    total_items: totalItems,
+    grand_total: grandTotal,
+    needs_extra_approval: budgetEval.needsExtraApproval,
+    approval_reasons: budgetEval.approvalReasons,
+  };
+}
+
+export async function addMultiCartItem(userId: string, rawInput: unknown) {
+  const input = MultiCartItemInputSchema.parse(rawInput);
+  const prisma = getPrisma();
+  const [ctx, primaryCart] = await Promise.all([
+    getUserContext(userId),
+    prisma.cart.findUnique({
+      where: { userId },
+      include: { items: true },
+    }),
+  ]);
+
+  // If primary cart already owns this restaurant or is empty, keep in primary cart
+  const existingExtra = await prisma.multiCartItem.findUnique({
+    where: { userId_dishId: { userId, dishId: input.dish_id } },
+  });
+
+  if (input.quantity === 0) {
+    if (input.mode !== "set") {
+      throw new DomainError(
+        "VALIDATION_ERROR",
+        "Use mode: 'set' with quantity: 0 to remove an item."
+      );
+    }
+    if (existingExtra) {
+      await prisma.multiCartItem.delete({ where: { id: existingExtra.id } });
+    }
+    const inPrimary = primaryCart?.items.some((i) => i.dishId === input.dish_id);
+    if (inPrimary) {
+      await addToCart(userId, {
+        dish_id: input.dish_id,
+        quantity: 0,
+        mode: "set",
+      });
+    }
+    return viewMultiCart(userId);
+  }
+
+  const dish =
+    getCachedDishWithRestaurant(input.dish_id) ??
+    (await prisma.dish.findUnique({
+      where: { id: input.dish_id },
+      include: { restaurant: true },
+    }));
+  if (!dish) {
+    throw new DomainError("NOT_FOUND", `Dish ${input.dish_id} not found.`);
+  }
+  if (!isRestaurantOpenNow(dish.restaurant)) {
+    throw new DomainError(
+      "RESTAURANT_CLOSED",
+      `${sanitizeName(dish.restaurant.name)} is closed and cannot accept orders.`
+    );
+  }
+
+  const effectiveDiet = tightenDiet(
+    ctx.profile.diet,
+    primaryCart?.sessionDiet as DietType | null | undefined
+  );
+  const effectiveAllergens = mergeAllergens(
+    ctx.profile.allergens,
+    primaryCart?.sessionAllergens
+  );
+  const safety = checkDishSafety(dish, effectiveDiet, effectiveAllergens);
+  if (!safety.safe) {
+    const code = safety.unknownAllergens
+      ? "UNKNOWN_ALLERGENS"
+      : safety.reasons[0]?.toLowerCase().includes("allergen")
+        ? "ALLERGEN_VIOLATION"
+        : "DIET_VIOLATION";
+    throw new DomainError(
+      code,
+      `Cannot add ${sanitizeName(dish.name)}: ${safety.reasons.join("; ")}`
+    );
+  }
+
+  const primaryEmptyOrSame =
+    !primaryCart ||
+    !primaryCart.restaurantId ||
+    primaryCart.items.length === 0 ||
+    primaryCart.restaurantId === dish.restaurantId;
+
+  if (primaryEmptyOrSame && !existingExtra) {
+    await addToCart(userId, {
+      dish_id: input.dish_id,
+      quantity: input.quantity,
+      mode: input.mode,
+    });
+    return viewMultiCart(userId);
+  }
+
+  const nextQty =
+    input.mode === "set"
+      ? input.quantity
+      : (existingExtra?.quantity ?? 0) + input.quantity;
+
+  await prisma.multiCartItem.upsert({
+    where: { userId_dishId: { userId, dishId: dish.id } },
+    update: { quantity: nextQty, unitPrice: dish.price },
+    create: {
+      userId,
+      restaurantId: dish.restaurantId,
+      dishId: dish.id,
+      quantity: nextQty,
+      unitPrice: dish.price,
+    },
+  });
+
+  return viewMultiCart(userId);
+}
+
+export async function clearMultiCart(userId: string) {
+  const prisma = getPrisma();
+  await prisma.multiCartItem.deleteMany({ where: { userId } });
+  await clearCart(userId);
+  return viewMultiCart(userId);
+}
+
+export async function placeMultiRestaurantOrders(
+  userId: string,
+  rawInput: unknown
+) {
+  const input = MultiPlaceOrdersSchema.parse(rawInput ?? {});
+  const prisma = getPrisma();
+  const ctx = await getUserContext(userId);
+  const stepDelayMs = getOrderStepDelayMs();
+
+  const placedOrders = await prisma.$transaction(async (tx) => {
+    const cart = await tx.cart.findUnique({
+      where: { userId },
+      include: {
+        restaurant: true,
+        items: { include: { dish: true } },
+      },
+    });
+    const extraItems = await tx.multiCartItem.findMany({
+      where: { userId },
+      include: { restaurant: true, dish: true },
+      orderBy: [{ restaurantId: "asc" }, { dishId: "asc" }],
+    });
+
+    type LineSpec = {
+      restaurant: {
+        id: string;
+        name: string;
+        city: string;
+        cuisine: string;
+        lat: number;
+        lng: number;
+        openHours: string;
+        isOpen: boolean;
+      };
+      items: Array<{
+        dishId: string;
+        dish: typeof extraItems[number]["dish"];
+        quantity: number;
+      }>;
+    };
+
+    const byRest = new Map<string, LineSpec>();
+    if (cart?.restaurant && cart.items.length > 0) {
+      byRest.set(cart.restaurant.id, {
+        restaurant: cart.restaurant,
+        items: cart.items.map((i) => ({
+          dishId: i.dishId,
+          dish: i.dish,
+          quantity: i.quantity,
+        })),
+      });
+    }
+    for (const row of extraItems) {
+      let group = byRest.get(row.restaurantId);
+      if (!group) {
+        group = { restaurant: row.restaurant, items: [] };
+        byRest.set(row.restaurantId, group);
+      }
+      const existing = group.items.find((i) => i.dishId === row.dishId);
+      if (existing) {
+        existing.quantity += row.quantity;
+      } else {
+        group.items.push({
+          dishId: row.dishId,
+          dish: row.dish,
+          quantity: row.quantity,
+        });
+      }
+    }
+
+    if (byRest.size === 0) {
+      throw new DomainError("CART_EMPTY", "Your cart is empty.");
+    }
+
+    const effectiveDiet = tightenDiet(
+      ctx.profile.diet,
+      cart?.sessionDiet as DietType | null | undefined
+    );
+    const effectiveAllergens = mergeAllergens(
+      ctx.profile.allergens,
+      cart?.sessionAllergens
+    );
+
+    let grandTotal = 0;
+    for (const spec of byRest.values()) {
+      if (!isRestaurantOpenNow(spec.restaurant)) {
+        throw new DomainError(
+          "RESTAURANT_CLOSED",
+          `${sanitizeName(spec.restaurant.name)} is closed.`
+        );
+      }
+      for (const item of spec.items) {
+        const safety = checkDishSafety(
+          item.dish,
+          effectiveDiet,
+          effectiveAllergens
+        );
+        if (!safety.safe) {
+          throw new DomainError(
+            "ALLERGEN_VIOLATION",
+            `Item ${sanitizeName(item.dish.name)} violates safety rules: ${safety.reasons.join("; ")}`
+          );
+        }
+        grandTotal += item.dish.price * item.quantity;
+      }
+    }
+
+    const budgetEval = evaluateBudgetAndApproval({
+      totalAmount: grandTotal,
+      defaultBudget: ctx.profile.defaultBudget,
+    });
+    if (budgetEval.needsExtraApproval && !input.extra_approval) {
+      throw new DomainError(
+        "EXTRA_APPROVAL_REQUIRED",
+        `Extra approval required: ${budgetEval.approvalReasons.join("; ")}`
+      );
+    }
+
+    const ensuredCart =
+      cart ?? (await tx.cart.create({ data: { userId } }));
+
+    const now = new Date();
+    const createdOrders = [];
+    let index = 0;
+    for (const spec of byRest.values()) {
+      index += 1;
+      const subtotal = spec.items.reduce(
+        (s, i) => s + i.dish.price * i.quantity,
+        0
+      );
+      const maxPrep = Math.max(...spec.items.map((i) => i.dish.prepMinutes));
+      const etaMinutes = calculateEtaMinutes(
+        maxPrep,
+        spec.restaurant.lat,
+        spec.restaurant.lng,
+        ctx.defaultAddress.lat,
+        ctx.defaultAddress.lng
+      );
+
+      const conf = await tx.confirmation.create({
+        data: {
+          userId,
+          cartId: ensuredCart.id,
+          cartVersion: ensuredCart.version,
+          restaurantId: spec.restaurant.id,
+          itemsSnapshot: spec.items.map((i) => ({
+            dish_id: i.dishId,
+            dish_name: sanitizeName(i.dish.name),
+            quantity: i.quantity,
+            unit_price: i.dish.price,
+            line_total: i.dish.price * i.quantity,
+          })),
+          totalAmount: subtotal,
+          etaMinutes,
+          needsExtraApproval: budgetEval.needsExtraApproval,
+          reasons: budgetEval.approvalReasons,
+          source: "mcp",
+          userApprovedAfterPreview: true,
+          expiresAt: new Date(Date.now() + 60000),
+          usedAt: now,
+        },
+      });
+
+      const orderNumber = `TWG-M${index}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+      const note = input.payment_method
+        ? `Multi-restaurant order placed via ${input.payment_method}${input.payment_ref ? ` (${input.payment_ref})` : ""}.`
+        : "Multi-restaurant order placed and sent to restaurant.";
+
+      const order = await tx.order.create({
+        data: {
+          orderNumber,
+          userId,
+          restaurantId: spec.restaurant.id,
+          confirmationId: conf.id,
+          addressSnapshot: {
+            label: ctx.defaultAddress.label,
+            city: ctx.defaultAddress.city,
+            addressLine: ctx.defaultAddress.addressLine,
+            lat: ctx.defaultAddress.lat,
+            lng: ctx.defaultAddress.lng,
+          },
+          status: "PLACED",
+          totalAmount: subtotal,
+          etaMinutes,
+          nextTransitionAt: new Date(now.getTime() + stepDelayMs),
+          items: {
+            create: spec.items.map((i) => ({
+              dishId: i.dishId,
+              dishName: sanitizeName(i.dish.name),
+              quantity: i.quantity,
+              unitPrice: i.dish.price,
+              lineTotal: i.dish.price * i.quantity,
+            })),
+          },
+          events: {
+            create: {
+              status: "PLACED",
+              note,
+              createdAt: now,
+            },
+          },
+        },
+        include: {
+          restaurant: true,
+          items: true,
+          events: { orderBy: { createdAt: "asc" } },
+        },
+      });
+      createdOrders.push(order);
+    }
+
+    await tx.multiCartItem.deleteMany({ where: { userId } });
+    if (cart) {
+      await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+      await tx.cart.update({
+        where: { id: cart.id },
+        data: {
+          restaurantId: null,
+          sessionAllergens: [],
+          sessionMaxTotal: null,
+          sessionDiet: null,
+          version: { increment: 1 },
+        },
+      });
+    }
+
+    return createdOrders;
+  }, TX_OPTIONS);
+
+  for (const placed of placedOrders) {
+    orderEventsBus.emitOrderUpdate({
+      orderId: placed.id,
+      orderNumber: placed.orderNumber,
+      userId,
+      status: "PLACED",
+      note: "Multi-restaurant order placed.",
+      updatedAt: placed.createdAt.toISOString(),
+    });
+  }
+
+  return {
+    orders: placedOrders.map(formatOrder),
+    grand_total: placedOrders.reduce((s, o) => s + o.totalAmount, 0),
+  };
+}

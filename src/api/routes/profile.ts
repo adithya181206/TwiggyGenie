@@ -1,6 +1,8 @@
 import { Router } from "express";
 import {
+  deleteUserAddress,
   getUserContext,
+  setDefaultUserAddress,
   updateUserProfile,
   upsertUserAddress,
 } from "../../domain/auth.js";
@@ -36,3 +38,33 @@ profileRouter.put("/address", async (req: AuthenticatedRequest, res, next) => {
     next(err);
   }
 });
+
+profileRouter.post(
+  "/address/:id/default",
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const updated = await setDefaultUserAddress(
+        req.auth!.userId,
+        String(req.params.id)
+      );
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+profileRouter.delete(
+  "/address/:id",
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const updated = await deleteUserAddress(
+        req.auth!.userId,
+        String(req.params.id)
+      );
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  }
+);

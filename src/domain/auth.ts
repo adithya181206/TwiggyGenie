@@ -65,7 +65,7 @@ export function verifyAuthToken(token: string): JwtPayloadData {
 }
 
 export const SignupInputSchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().email().optional(),
   password: z.string().min(6).max(128),
   name: z.string().trim().min(1).max(80).default("Guest"),
   city: z.enum(SUPPORTED_CITIES).default("Bengaluru"),
@@ -74,10 +74,15 @@ export const SignupInputSchema = z.object({
   defaultBudget: z.number().int().positive().nullable().optional(),
 });
 
-export const LoginInputSchema = z.object({
-  email: z.string().trim().email(),
-  password: z.string().min(1),
-});
+export const LoginInputSchema = z
+  .object({
+    email: z.string().trim().min(1).optional(),
+    identifier: z.string().trim().min(1).optional(),
+    password: z.string().min(1),
+  })
+  .refine((d) => Boolean(d.email || d.identifier), {
+    message: "Name or email is required.",
+  });
 
 export const EvalTokenInputSchema = z.object({
   diet: z.enum(DIET_TYPES),
@@ -88,6 +93,7 @@ export const EvalTokenInputSchema = z.object({
 
 export const UpdateProfileInputSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
+  email: z.string().trim().email().optional(),
   diet: z.enum(DIET_TYPES).optional(),
   allergens: z.array(z.string()).optional(),
   defaultBudget: z.number().int().positive().nullable().optional(),
@@ -155,14 +161,37 @@ export async function signupUser(rawInput: unknown): Promise<{
 }> {
   const input = SignupInputSchema.parse(rawInput);
   const prisma = getPrisma();
-  const normalizedEmail = input.email.toLowerCase();
 
-  const existing = await prisma.user.findUnique({
-    where: { email: normalizedEmail },
-    select: { id: true },
-  });
-  if (existing) {
-    throw new DomainError("CONFLICT", "An account with this email already exists.");
+  let normalizedEmail: string;
+  if (input.email) {
+    normalizedEmail = input.email.toLowerCase();
+    const existing = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new DomainError("CONFLICT", "An account with this email already exists.");
+    }
+  } else {
+    const existingByName = await prisma.user.findFirst({
+      where: {
+        isEval: false,
+        name: { equals: input.name, mode: "insensitive" },
+      },
+      select: { id: true },
+    });
+    if (existingByName) {
+      throw new DomainError(
+        "CONFLICT",
+        "An account with this name already exists. Please sign in or use a different name."
+      );
+    }
+    const slug =
+      input.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "member";
+    normalizedEmail = `${slug}-${crypto.randomBytes(3).toString("hex")}@member.twiggy.local`;
   }
 
   const passwordHash = await bcrypt.hash(input.password, 10);
@@ -250,17 +279,26 @@ export async function loginUser(rawInput: unknown): Promise<{
 }> {
   const input = LoginInputSchema.parse(rawInput);
   const prisma = getPrisma();
-  const user = await prisma.user.findUnique({
-    where: { email: input.email.toLowerCase() },
-  });
+  const rawIdentifier = (input.identifier ?? input.email ?? "").trim();
+
+  const user = rawIdentifier.includes("@")
+    ? await prisma.user.findUnique({
+        where: { email: rawIdentifier.toLowerCase() },
+      })
+    : await prisma.user.findFirst({
+        where: {
+          isEval: false,
+          name: { equals: rawIdentifier, mode: "insensitive" },
+        },
+      });
 
   if (!user || user.isEval) {
-    throw new DomainError("UNAUTHORIZED", "Invalid email or password.");
+    throw new DomainError("UNAUTHORIZED", "Invalid name/email or password.");
   }
 
   const valid = await bcrypt.compare(input.password, user.passwordHash);
   if (!valid) {
-    throw new DomainError("UNAUTHORIZED", "Invalid email or password.");
+    throw new DomainError("UNAUTHORIZED", "Invalid name/email or password.");
   }
 
   const token = signAuthToken({ userId: user.id, isEval: false });
@@ -448,10 +486,24 @@ export async function updateUserProfile(
   const prisma = getPrisma();
 
   await prisma.$transaction(async (tx) => {
-    if (input.name !== undefined) {
+    const userUpdates: { name?: string; email?: string } = {};
+    if (input.name !== undefined) userUpdates.name = input.name;
+    if (input.email !== undefined) {
+      const nextEmail = input.email.toLowerCase();
+      const dup = await tx.user.findFirst({
+        where: { email: nextEmail, id: { not: userId } },
+        select: { id: true },
+      });
+      if (dup) {
+        throw new DomainError("CONFLICT", "This email is already in use by another account.");
+      }
+      userUpdates.email = nextEmail;
+    }
+
+    if (Object.keys(userUpdates).length > 0) {
       await tx.user.update({
         where: { id: userId },
-        data: { name: input.name },
+        data: userUpdates,
       });
     }
 
@@ -508,6 +560,70 @@ export async function upsertUserAddress(
         isDefault: true,
       },
     });
+  }, { maxWait: 10000, timeout: 20000 });
+
+  invalidateUserContextCache(userId);
+  return getUserContext(userId);
+}
+
+export async function setDefaultUserAddress(
+  userId: string,
+  addressId: string
+): Promise<UserContext> {
+  const prisma = getPrisma();
+  const target = await prisma.address.findFirst({
+    where: { id: addressId, userId },
+  });
+  if (!target) {
+    throw new DomainError("NOT_FOUND", "Address not found.");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.address.updateMany({
+      where: { userId },
+      data: { isDefault: false },
+    });
+    await tx.address.update({
+      where: { id: addressId },
+      data: { isDefault: true },
+    });
+  }, { maxWait: 10000, timeout: 20000 });
+
+  invalidateUserContextCache(userId);
+  return getUserContext(userId);
+}
+
+export async function deleteUserAddress(
+  userId: string,
+  addressId: string
+): Promise<UserContext> {
+  const prisma = getPrisma();
+  const all = await prisma.address.findMany({
+    where: { userId },
+    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+  });
+  const target = all.find((a) => a.id === addressId);
+  if (!target) {
+    throw new DomainError("NOT_FOUND", "Address not found.");
+  }
+  if (all.length <= 1) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "At least one delivery address is required."
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.address.delete({ where: { id: addressId } });
+    if (target.isDefault) {
+      const replacement = all.find((a) => a.id !== addressId);
+      if (replacement) {
+        await tx.address.update({
+          where: { id: replacement.id },
+          data: { isDefault: true },
+        });
+      }
+    }
   }, { maxWait: 10000, timeout: 20000 });
 
   invalidateUserContextCache(userId);

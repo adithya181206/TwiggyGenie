@@ -21,6 +21,18 @@ const GROUP_TX_OPTIONS = { maxWait: 15000, timeout: 30000 };
 
 const CreateGroupSchema = z.object({
   title: z.string().trim().min(1).max(80).default("Group Food Order"),
+  billing_mode: z.enum(["HOST_PAYS", "SPLIT_INDIVIDUAL"]).default("HOST_PAYS"),
+});
+
+const UpdateBillingModeSchema = z.object({
+  billing_mode: z.enum(["HOST_PAYS", "SPLIT_INDIVIDUAL"]),
+});
+
+const PayShareSchema = z.object({
+  participant_id: z.string().uuid(),
+  extra_approval: z.boolean().optional(),
+  payment_method: z.string().trim().max(60).optional(),
+  payment_ref: z.string().trim().max(60).optional(),
 });
 
 const JoinGroupSchema = z.object({
@@ -59,6 +71,7 @@ export async function createGroupSession(userId: string, rawInput: unknown) {
         shareCode,
         title: input.title,
         ownerUserId: userId,
+        billingMode: input.billing_mode,
         status: "OPEN",
       },
     });
@@ -92,6 +105,7 @@ export async function listUserGroupSessions(userId: string) {
     id: g.id,
     share_code: g.shareCode,
     title: g.title,
+    billing_mode: g.billingMode,
     status: g.status,
     order_id: g.orderId,
     restaurant_name: g.restaurant ? sanitizeName(g.restaurant.name) : null,
@@ -159,10 +173,19 @@ export async function getGroupByShareCode(shareCode: string) {
 
   const city = group.owner.addresses[0]?.city ?? "Bengaluru";
 
+  const shareByParticipant = new Map<string, number>();
+  for (const fi of formattedItems) {
+    shareByParticipant.set(
+      fi.participant_id,
+      (shareByParticipant.get(fi.participant_id) ?? 0) + fi.line_total
+    );
+  }
+
   return {
     id: group.id,
     share_code: group.shareCode,
     title: group.title,
+    billing_mode: group.billingMode as "HOST_PAYS" | "SPLIT_INDIVIDUAL",
     status: group.status,
     order_id: group.orderId,
     city,
@@ -182,11 +205,265 @@ export async function getGroupByShareCode(shareCode: string) {
       display_name: p.displayName,
       diet: p.diet,
       allergens: p.allergens,
+      share_total: shareByParticipant.get(p.id) ?? 0,
+      paid: Boolean(p.paidAt),
+      paid_at: p.paidAt ? p.paidAt.toISOString() : null,
+      payment_method: p.paymentMethod ?? null,
+      payment_ref: p.paymentRef ?? null,
+      individual_order_id: p.individualOrderId ?? null,
     })),
     items: formattedItems,
     total,
     needs_extra_approval: total > 2000,
     warnings,
+  };
+}
+
+export async function updateGroupBillingMode(
+  ownerUserId: string,
+  shareCode: string,
+  rawInput: unknown
+) {
+  const input = UpdateBillingModeSchema.parse(rawInput);
+  const prisma = getPrisma();
+
+  await prisma.$transaction(async (tx) => {
+    const group = await tx.groupSession.findUnique({
+      where: { shareCode: shareCode.toUpperCase() },
+      include: { participants: true },
+    });
+    if (!group) throw new DomainError("NOT_FOUND", "Group session not found.");
+    if (group.ownerUserId !== ownerUserId) {
+      throw new DomainError(
+        "FORBIDDEN",
+        "Only the Smart Circle host can change the billing mode."
+      );
+    }
+    if (group.status !== "OPEN") {
+      throw new DomainError("CONFLICT", "This Smart Circle is already ordered.");
+    }
+    if (group.participants.some((p) => p.paidAt !== null)) {
+      throw new DomainError(
+        "CONFLICT",
+        "Cannot switch billing mode after a member has already paid."
+      );
+    }
+
+    await tx.groupSession.update({
+      where: { id: group.id },
+      data: { billingMode: input.billing_mode },
+    });
+  }, GROUP_TX_OPTIONS);
+
+  return getGroupByShareCode(shareCode);
+}
+
+export async function payParticipantShare(
+  shareCode: string,
+  rawInput: unknown
+) {
+  const input = PayShareSchema.parse(rawInput);
+  const prisma = getPrisma();
+  const stepDelayMs = getOrderStepDelayMs();
+
+  const result = await prisma.$transaction(async (tx) => {
+    const group = await tx.groupSession.findUnique({
+      where: { shareCode: shareCode.toUpperCase() },
+      include: {
+        participants: true,
+        restaurant: true,
+        items: { include: { dish: true } },
+      },
+    });
+    if (!group) throw new DomainError("NOT_FOUND", "Group session not found.");
+    if (group.status !== "OPEN") {
+      throw new DomainError("CONFLICT", "Group order is already completed.");
+    }
+    if (group.billingMode !== "SPLIT_INDIVIDUAL") {
+      throw new DomainError(
+        "CONFLICT",
+        "Switch Smart Circle billing mode to Individual Split Pay before paying an individual share."
+      );
+    }
+
+    const participant = group.participants.find(
+      (p) => p.id === input.participant_id
+    );
+    if (!participant) {
+      throw new DomainError("NOT_FOUND", "Participant not in this Smart Circle.");
+    }
+    if (participant.paidAt) {
+      throw new DomainError(
+        "CONFLICT",
+        `${participant.displayName} has already paid their share.`
+      );
+    }
+
+    const myItems = group.items.filter(
+      (i) => i.participantId === participant.id
+    );
+    if (!group.restaurant || myItems.length === 0) {
+      throw new DomainError(
+        "CART_EMPTY",
+        "You have no items in this Smart Circle to pay for."
+      );
+    }
+    if (!isRestaurantOpenNow(group.restaurant)) {
+      throw new DomainError("RESTAURANT_CLOSED", "Restaurant is closed.");
+    }
+
+    const { effectiveDiet, blockedAllergens } = computeGroupConstraints(
+      group.participants
+    );
+
+    let totalAmount = 0;
+    let maxPrep = 0;
+    for (const item of myItems) {
+      const safety = checkDishSafety(
+        item.dish,
+        effectiveDiet,
+        blockedAllergens
+      );
+      if (!safety.safe) {
+        throw new DomainError(
+          "ALLERGEN_VIOLATION",
+          `Item ${sanitizeName(item.dish.name)} violates group constraints: ${safety.reasons.join("; ")}`
+        );
+      }
+      totalAmount += item.dish.price * item.quantity;
+      if (item.dish.prepMinutes > maxPrep) maxPrep = item.dish.prepMinutes;
+    }
+
+    if (totalAmount > 2000 && !input.extra_approval) {
+      throw new DomainError(
+        "EXTRA_APPROVAL_REQUIRED",
+        "Share total exceeds ₹2,000; extra confirmation required."
+      );
+    }
+
+    const ownerCtx = await getUserContext(group.ownerUserId);
+    const etaMinutes = calculateEtaMinutes(
+      maxPrep,
+      group.restaurant.lat,
+      group.restaurant.lng,
+      ownerCtx.defaultAddress.lat,
+      ownerCtx.defaultAddress.lng
+    );
+
+    const cart =
+      (await tx.cart.findUnique({ where: { userId: group.ownerUserId } })) ??
+      (await tx.cart.create({ data: { userId: group.ownerUserId } }));
+
+    const conf = await tx.confirmation.create({
+      data: {
+        userId: group.ownerUserId,
+        cartId: cart.id,
+        cartVersion: cart.version,
+        restaurantId: group.restaurant.id,
+        itemsSnapshot: myItems.map((i) => ({
+          dish_id: i.dishId,
+          dish_name: sanitizeName(i.dish.name),
+          quantity: i.quantity,
+          unit_price: i.dish.price,
+          line_total: i.dish.price * i.quantity,
+        })),
+        totalAmount,
+        etaMinutes,
+        needsExtraApproval: totalAmount > 2000,
+        reasons: totalAmount > 2000 ? ["Share exceeds ₹2,000"] : [],
+        source: "mcp",
+        userApprovedAfterPreview: true,
+        expiresAt: new Date(Date.now() + 60000),
+        usedAt: new Date(),
+      },
+    });
+
+    const now = new Date();
+    const orderNumber = `TWG-SHR-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+    const paymentNote = `Smart Circle individual share (₹${totalAmount}) paid by ${participant.displayName}${input.payment_method ? ` via ${input.payment_method}` : ""}${input.payment_ref ? ` (${input.payment_ref})` : ""}.`;
+
+    const order = await tx.order.create({
+      data: {
+        orderNumber,
+        userId: group.ownerUserId,
+        restaurantId: group.restaurant.id,
+        confirmationId: conf.id,
+        addressSnapshot: {
+          label: ownerCtx.defaultAddress.label,
+          city: ownerCtx.defaultAddress.city,
+          addressLine: ownerCtx.defaultAddress.addressLine,
+          lat: ownerCtx.defaultAddress.lat,
+          lng: ownerCtx.defaultAddress.lng,
+        },
+        status: "PLACED",
+        totalAmount,
+        etaMinutes,
+        nextTransitionAt: new Date(now.getTime() + stepDelayMs),
+        items: {
+          create: myItems.map((i) => ({
+            dishId: i.dishId,
+            dishName: sanitizeName(i.dish.name),
+            quantity: i.quantity,
+            unitPrice: i.dish.price,
+            lineTotal: i.dish.price * i.quantity,
+          })),
+        },
+        events: {
+          create: {
+            status: "PLACED",
+            note: paymentNote,
+            createdAt: now,
+          },
+        },
+      },
+    });
+
+    await tx.groupParticipant.update({
+      where: { id: participant.id },
+      data: {
+        paidAt: now,
+        paymentMethod: input.payment_method ?? "Twiggy Pay",
+        paymentRef: input.payment_ref ?? `PAY-${Date.now().toString(36).toUpperCase()}`,
+        individualOrderId: order.id,
+      },
+    });
+
+    // Check if every participant with items has now paid
+    const participantIdsWithItems = new Set(
+      group.items.map((i) => i.participantId)
+    );
+    const unpaidRemain = group.participants.some(
+      (p) =>
+        p.id !== participant.id &&
+        participantIdsWithItems.has(p.id) &&
+        p.paidAt === null
+    );
+    if (!unpaidRemain) {
+      await tx.groupSession.update({
+        where: { id: group.id },
+        data: { status: "ORDERED", orderId: order.id },
+      });
+    }
+
+    return { order, ownerUserId: group.ownerUserId, paymentNote };
+  }, GROUP_TX_OPTIONS);
+
+  orderEventsBus.emitOrderUpdate({
+    orderId: result.order.id,
+    orderNumber: result.order.orderNumber,
+    userId: result.ownerUserId,
+    status: "PLACED",
+    note: result.paymentNote,
+    updatedAt: result.order.createdAt.toISOString(),
+  });
+
+  const groupState = await getGroupByShareCode(shareCode);
+  return {
+    order_id: result.order.id,
+    order_number: result.order.orderNumber,
+    paid_amount: result.order.totalAmount,
+    eta_minutes: result.order.etaMinutes,
+    group: groupState,
   };
 }
 

@@ -4,6 +4,7 @@ import {
   getUsualOrders,
   listOrders,
   markGeniePreviewApproved,
+  placeMultiRestaurantOrders,
   placeOrder,
   previewOrder,
   trackOrder,
@@ -44,6 +45,15 @@ ordersRouter.post("/preview", async (req: AuthenticatedRequest, res, next) => {
       source: "mcp",
     });
     res.status(201).json(preview);
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.post("/multi-place", async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await placeMultiRestaurantOrders(req.auth!.userId, req.body);
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }

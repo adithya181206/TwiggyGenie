@@ -1,5 +1,6 @@
 import type {
   CartView,
+  MultiCartView,
   OrderPreview,
   OrderView,
   RestaurantSummary,
@@ -68,12 +69,12 @@ async function apiFetch<T>(
 
 export const api = {
   signup(body: {
-    email: string;
-    password: string;
     name: string;
-    city: string;
-    diet: string;
-    allergens: string[];
+    password: string;
+    email?: string;
+    city?: string;
+    diet?: string;
+    allergens?: string[];
     defaultBudget?: number | null;
   }) {
     return apiFetch<{ token: string; user: UserContext }>(
@@ -83,7 +84,7 @@ export const api = {
     );
   },
 
-  login(body: { email: string; password: string }) {
+  login(body: { email?: string; identifier?: string; password: string }) {
     return apiFetch<{ token: string; user: UserContext }>(
       "/api/auth/login",
       null,
@@ -99,6 +100,7 @@ export const api = {
     token: string,
     body: {
       name?: string;
+      email?: string;
       diet?: string;
       allergens?: string[];
       defaultBudget?: number | null;
@@ -118,6 +120,22 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     });
+  },
+
+  setDefaultAddress(token: string, addressId: string) {
+    return apiFetch<UserContext>(
+      `/api/profile/address/${encodeURIComponent(addressId)}/default`,
+      token,
+      { method: "POST" }
+    );
+  },
+
+  deleteAddress(token: string, addressId: string) {
+    return apiFetch<UserContext>(
+      `/api/profile/address/${encodeURIComponent(addressId)}`,
+      token,
+      { method: "DELETE" }
+    );
   },
 
   searchRestaurants(token: string, params: Record<string, string | number | boolean | undefined>) {
@@ -165,6 +183,39 @@ export const api = {
 
   clearCart(token: string) {
     return apiFetch<CartView>("/api/cart", token, { method: "DELETE" });
+  },
+
+  getMultiCart(token: string) {
+    return apiFetch<MultiCartView>("/api/cart/multi", token);
+  },
+
+  addMultiCartItem(
+    token: string,
+    body: { dish_id: string; quantity: number; mode?: "add" | "set" }
+  ) {
+    return apiFetch<MultiCartView>("/api/cart/multi/items", token, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  clearMultiCart(token: string) {
+    return apiFetch<MultiCartView>("/api/cart/multi", token, { method: "DELETE" });
+  },
+
+  placeMultiOrders(
+    token: string,
+    body: {
+      extra_approval?: boolean;
+      payment_method?: string;
+      payment_ref?: string;
+    }
+  ) {
+    return apiFetch<{ orders: OrderView[]; grand_total: number }>(
+      "/api/orders/multi-place",
+      token,
+      { method: "POST", body: JSON.stringify(body) }
+    );
   },
 
   previewOrder(token: string) {
@@ -233,10 +284,47 @@ export const api = {
     }>("/api/restaurants/suggestions", token);
   },
 
-  createGroup(token: string, title: string) {
+  createGroup(
+    token: string,
+    title: string,
+    billingMode: "HOST_PAYS" | "SPLIT_INDIVIDUAL" = "HOST_PAYS"
+  ) {
     return apiFetch<Record<string, unknown>>("/api/groups", token, {
       method: "POST",
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, billing_mode: billingMode }),
+    });
+  },
+
+  updateGroupBillingMode(
+    token: string,
+    shareCode: string,
+    billingMode: "HOST_PAYS" | "SPLIT_INDIVIDUAL"
+  ) {
+    return apiFetch<Record<string, unknown>>(
+      `/api/groups/${encodeURIComponent(shareCode)}/billing-mode`,
+      token,
+      { method: "PATCH", body: JSON.stringify({ billing_mode: billingMode }) }
+    );
+  },
+
+  payGroupShare(
+    shareCode: string,
+    body: {
+      participant_id: string;
+      extra_approval?: boolean;
+      payment_method?: string;
+      payment_ref?: string;
+    }
+  ) {
+    return apiFetch<{
+      order_id: string;
+      order_number: string;
+      paid_amount: number;
+      eta_minutes?: number;
+      group: Record<string, unknown>;
+    }>(`/api/groups/${encodeURIComponent(shareCode)}/pay-share`, null, {
+      method: "POST",
+      body: JSON.stringify(body),
     });
   },
 
@@ -392,6 +480,7 @@ export async function streamGenieChat(
     history: Array<{ role: "user" | "assistant"; content: string }>;
     extraApprovalConfirmed?: boolean;
     hinglishMode?: boolean;
+    preferredLanguage?: string;
   },
   callbacks: ChatStreamCallbacks
 ): Promise<void> {

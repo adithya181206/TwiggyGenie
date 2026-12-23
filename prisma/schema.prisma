@@ -22,6 +22,7 @@ model User {
   orders          Order[]
   groupSessions   GroupSession[]
   dineoutBookings DineoutBooking[]
+  multiCartItems  MultiCartItem[]
 
   @@map("users")
 }
@@ -74,6 +75,7 @@ model Restaurant {
   orders          Order[]
   groupSessions   GroupSession[]
   dineoutBookings DineoutBooking[]
+  multiCartItems  MultiCartItem[]
 
   @@index([city], map: "idx_restaurants_city")
   @@index([cuisine], map: "idx_restaurants_cuisine")
@@ -96,8 +98,9 @@ model Dish {
 
   restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   cartItems  CartItem[]
-  orderItems OrderItem[]
-  groupItems GroupItem[]
+  orderItems     OrderItem[]
+  groupItems     GroupItem[]
+  multiCartItems MultiCartItem[]
 
   @@index([restaurantId], map: "idx_dishes_restaurant_id")
   @@index([vegType], map: "idx_dishes_veg_type")
@@ -122,6 +125,24 @@ model Cart {
   confirmations Confirmation[]
 
   @@map("carts")
+}
+
+model MultiCartItem {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  restaurantId String   @map("restaurant_id")
+  dishId       String   @map("dish_id")
+  quantity     Int
+  unitPrice    Int      @map("unit_price")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  dish       Dish       @relation(fields: [dishId], references: [id])
+
+  @@unique([userId, dishId])
+  @@index([userId], map: "idx_multi_cart_items_user")
+  @@map("multi_cart_items")
 }
 
 model CartItem {
@@ -227,6 +248,7 @@ model GroupSession {
   title        String   @default("Group Order")
   ownerUserId  String   @map("owner_user_id") @db.Uuid
   restaurantId String?  @map("restaurant_id")
+  billingMode  String   @default("HOST_PAYS") @map("billing_mode")
   status       String   @default("OPEN")
   orderId      String?  @map("order_id") @db.Uuid
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -241,12 +263,16 @@ model GroupSession {
 }
 
 model GroupParticipant {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  groupId     String   @map("group_id") @db.Uuid
-  displayName String   @map("display_name")
-  diet        String   @default("nonveg")
-  allergens   String[] @default([])
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  groupId           String    @map("group_id") @db.Uuid
+  displayName       String    @map("display_name")
+  diet              String    @default("nonveg")
+  allergens         String[]  @default([])
+  paidAt            DateTime? @map("paid_at") @db.Timestamptz(6)
+  paymentMethod     String?   @map("payment_method")
+  paymentRef        String?   @map("payment_ref")
+  individualOrderId String?   @map("individual_order_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   group GroupSession @relation(fields: [groupId], references: [id], onDelete: Cascade)
   items GroupItem[]

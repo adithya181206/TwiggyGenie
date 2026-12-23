@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { Ban, Clock, Flame, Plus, Search, Star } from "lucide-react";
+import {
+  ArrowLeft,
+  Ban,
+  Clock,
+  Flame,
+  Layers,
+  Plus,
+  Search,
+  Star,
+} from "lucide-react";
 import { api, ApiError } from "../lib/api.ts";
 import type { DishSummary, RestaurantSummary } from "../types.ts";
 
@@ -17,10 +26,16 @@ const CUISINES = [
 
 export function RestaurantsView({
   token,
+  multiRestaurantMode,
+  onToggleMultiRestaurant,
   onAddToCart,
+  onAddToMultiCart,
 }: {
   token: string;
+  multiRestaurantMode: boolean;
+  onToggleMultiRestaurant: (next: boolean) => void;
   onAddToCart: (dishId: string, replaceRestaurant?: boolean) => Promise<void>;
+  onAddToMultiCart: (dishId: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("");
@@ -36,9 +51,15 @@ export function RestaurantsView({
     null
   );
   const [menuDishes, setMenuDishes] = useState<DishSummary[]>([]);
+  const [menuSearch, setMenuSearch] = useState("");
   const [menuLoading, setMenuLoading] = useState(false);
   const [safeOnly, setSafeOnly] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [conflictPrompt, setConflictPrompt] = useState<{
+    dishId: string;
+    message: string;
+  } | null>(null);
+  const [addedNotice, setAddedNotice] = useState<string | null>(null);
 
   const loadRestaurants = async () => {
     setLoading(true);
@@ -70,8 +91,11 @@ export function RestaurantsView({
 
   const openMenu = async (rest: RestaurantSummary, onlySafe = safeOnly) => {
     setSelectedRest(rest);
+    setMenuSearch("");
     setMenuLoading(true);
     setActionError(null);
+    setConflictPrompt(null);
+    setAddedNotice(null);
     try {
       const res = await api.getMenu(token, rest.id, onlySafe);
       setMenuDishes(res.dishes);
@@ -84,19 +108,21 @@ export function RestaurantsView({
     }
   };
 
-  const handleAdd = async (dishId: string) => {
+  const handleAdd = async (dish: DishSummary) => {
     setActionError(null);
+    setConflictPrompt(null);
+    setAddedNotice(null);
     try {
-      await onAddToCart(dishId);
+      if (multiRestaurantMode) {
+        await onAddToMultiCart(dish.id);
+        setAddedNotice(`Added ${dish.name} to your Multi-Restaurant Cart.`);
+        return;
+      }
+      await onAddToCart(dish.id);
+      setAddedNotice(`Added ${dish.name} to cart.`);
     } catch (err) {
       if (err instanceof ApiError && err.code === "RESTAURANT_CONFLICT") {
-        if (
-          window.confirm(
-            `${err.message}\n\nReplace your existing cart with this restaurant?`
-          )
-        ) {
-          await onAddToCart(dishId, true);
-        }
+        setConflictPrompt({ dishId: dish.id, message: err.message });
       } else {
         setActionError(
           err instanceof ApiError ? err.message : "Could not add dish."
@@ -105,9 +131,239 @@ export function RestaurantsView({
     }
   };
 
+  // Dedicated single-restaurant menu page when a restaurant is selected
+  if (selectedRest) {
+    const visibleDishes = menuDishes.filter((d) =>
+      menuSearch.trim()
+        ? d.name.toLowerCase().includes(menuSearch.trim().toLowerCase())
+        : true
+    );
+
+    return (
+      <div className="space-y-4">
+        <div className="bg-white rounded-2xl border border-orange-200 p-4 sm:p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div className="flex items-start gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRest(null);
+                  setConflictPrompt(null);
+                  setAddedNotice(null);
+                }}
+                className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-orange-50 hover:border-orange-300 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4 text-orange-500" />
+                Back to Restaurants
+              </button>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {selectedRest.name}
+                  </h2>
+                  {!selectedRest.open_now && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">
+                      Closed
+                    </span>
+                  )}
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1">
+                    <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                    {selectedRest.rating}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedRest.cuisine} · {selectedRest.city} · ETA{" "}
+                  {selectedRest.eta_minutes} mins · Hours{" "}
+                  {selectedRest.open_hours}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200 px-3 py-1.5 rounded-xl cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={multiRestaurantMode}
+                  onChange={(e) => onToggleMultiRestaurant(e.target.checked)}
+                  className="accent-orange-500"
+                />
+                <Layers className="w-3.5 h-3.5" />
+                Multi-Restaurant Order
+              </label>
+
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={safeOnly}
+                  onChange={(e) => {
+                    setSafeOnly(e.target.checked);
+                    void openMenu(selectedRest, e.target.checked);
+                  }}
+                  className="accent-orange-500"
+                />
+                Safe items only
+              </label>
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={menuSearch}
+              onChange={(e) => setMenuSearch(e.target.value)}
+              placeholder={`Search dishes inside ${selectedRest.name}...`}
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+            />
+          </div>
+
+          {addedNotice && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+              {addedNotice}
+            </div>
+          )}
+
+          {actionError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+              {actionError}
+            </div>
+          )}
+
+          {conflictPrompt && (
+            <div className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 text-xs text-amber-950 space-y-2.5">
+              <p className="font-semibold">{conflictPrompt.message}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    onToggleMultiRestaurant(true);
+                    await onAddToMultiCart(conflictPrompt.dishId);
+                    setConflictPrompt(null);
+                    setAddedNotice(
+                      "Switched on Multi-Restaurant Order & added dish alongside your existing restaurant!"
+                    );
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold cursor-pointer"
+                >
+                  Keep Both (Multi-Restaurant Order)
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onAddToCart(conflictPrompt.dishId, true);
+                    setConflictPrompt(null);
+                    setAddedNotice("Replaced cart with this restaurant.");
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-amber-400 bg-white hover:bg-amber-100 text-amber-900 font-bold cursor-pointer"
+                >
+                  Replace Existing Cart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConflictPrompt(null)}
+                  className="px-3 py-1.5 text-slate-600 hover:text-slate-900 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {menuLoading ? (
+            <p className="text-sm text-slate-500 py-8 text-center">
+              Loading menu...
+            </p>
+          ) : visibleDishes.length === 0 ? (
+            <p className="text-sm text-slate-500 py-8 text-center">
+              No dishes matched inside {selectedRest.name}.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {visibleDishes.map((d) => {
+                const blocked = d.safe === false || !selectedRest.open_now;
+                return (
+                  <div
+                    key={d.id}
+                    className={`rounded-xl border p-3.5 flex items-start justify-between gap-2 ${
+                      blocked
+                        ? "bg-slate-50 border-slate-200 opacity-75"
+                        : "bg-white border-orange-100"
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {d.name}
+                      </p>
+                      <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                        <span className="font-bold text-slate-800">
+                          ₹{d.price}
+                        </span>
+                        <span>·</span>
+                        <span className="uppercase">{d.veg_type}</span>
+                        {d.jain_friendly && <span>· Jain</span>}
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <Flame className="w-3 h-3 text-orange-500" />
+                          {d.spice_level}
+                        </span>
+                      </p>
+                      {d.allergens.length > 0 && (
+                        <p className="text-[11px] text-slate-400">
+                          Allergens: {d.allergens.join(", ")}
+                        </p>
+                      )}
+                      {d.blocked_reason && (
+                        <p className="text-[11px] font-semibold text-red-600 flex items-center gap-1 pt-0.5">
+                          <Ban className="w-3 h-3 shrink-0" />
+                          {d.blocked_reason}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => void handleAdd(d)}
+                      className="shrink-0 px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-orange-100 p-4 shadow-2xs">
+      <div className="bg-white rounded-2xl border border-orange-100 p-4 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Restaurants in {city || "Your City"}
+            </h2>
+            <p className="text-xs text-slate-500">
+              Pick a restaurant to view only its menu, or enable multi-restaurant
+              ordering to combine dishes from multiple kitchens.
+            </p>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200 px-3 py-1.5 rounded-xl cursor-pointer">
+            <input
+              type="checkbox"
+              checked={multiRestaurantMode}
+              onChange={(e) => onToggleMultiRestaurant(e.target.checked)}
+              className="accent-orange-500"
+            />
+            <Layers className="w-3.5 h-3.5" />
+            Order from Multiple Restaurants:{" "}
+            <span>{multiRestaurantMode ? "ON" : "OFF"}</span>
+          </label>
+        </div>
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -181,119 +437,6 @@ export function RestaurantsView({
         </div>
       )}
 
-      {selectedRest && (
-        <div className="bg-white rounded-2xl border border-orange-200 p-4 shadow-sm space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900">
-                  {selectedRest.name}
-                </h3>
-                {!selectedRest.open_now && (
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">
-                    Closed
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500">
-                {selectedRest.cuisine} · {selectedRest.city} · Hours{" "}
-                {selectedRest.open_hours}
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={safeOnly}
-                  onChange={(e) => {
-                    setSafeOnly(e.target.checked);
-                    void openMenu(selectedRest, e.target.checked);
-                  }}
-                  className="accent-orange-500"
-                />
-                Safe items only
-              </label>
-              <button
-                type="button"
-                onClick={() => setSelectedRest(null)}
-                className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
-              >
-                Close Menu
-              </button>
-            </div>
-          </div>
-
-          {actionError && (
-            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
-              {actionError}
-            </div>
-          )}
-
-          {menuLoading ? (
-            <p className="text-sm text-slate-500 py-4">Loading menu...</p>
-          ) : menuDishes.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">
-              No dishes match your filter.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-96 overflow-y-auto pr-1">
-              {menuDishes.map((d) => {
-                const blocked = d.safe === false || !selectedRest.open_now;
-                return (
-                  <div
-                    key={d.id}
-                    className={`rounded-xl border p-3 flex items-start justify-between gap-2 ${
-                      blocked
-                        ? "bg-slate-50 border-slate-200 opacity-75"
-                        : "bg-white border-orange-100"
-                    }`}
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-semibold text-slate-900">
-                        {d.name}
-                      </p>
-                      <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                        <span className="font-bold text-slate-800">
-                          ₹{d.price}
-                        </span>
-                        <span>·</span>
-                        <span className="uppercase">{d.veg_type}</span>
-                        {d.jain_friendly && <span>· Jain</span>}
-                        <span>·</span>
-                        <span className="inline-flex items-center gap-0.5">
-                          <Flame className="w-3 h-3 text-orange-500" />
-                          {d.spice_level}
-                        </span>
-                      </p>
-                      {d.allergens.length > 0 && (
-                        <p className="text-[11px] text-slate-400">
-                          Allergens: {d.allergens.join(", ")}
-                        </p>
-                      )}
-                      {d.blocked_reason && (
-                        <p className="text-[11px] font-semibold text-red-600 flex items-center gap-1 pt-0.5">
-                          <Ban className="w-3 h-3 shrink-0" />
-                          {d.blocked_reason}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      onClick={() => void handleAdd(d.id)}
-                      className="shrink-0 px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Add
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
       {loading ? (
         <div className="bg-white rounded-2xl border border-orange-100 p-8 text-center text-sm text-slate-500">
           Searching restaurants in your city...
@@ -351,7 +494,7 @@ export function RestaurantsView({
                 onClick={() => void openMenu(r)}
                 className="w-full py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-bold border border-orange-200 transition cursor-pointer"
               >
-                View Menu & Safety Checks
+                Open Menu & Select Items
               </button>
             </div>
           ))}

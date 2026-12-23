@@ -68,6 +68,7 @@ function buildSystemPrompt(params: {
   pendingConfirmation: unknown;
   usuals?: unknown[];
   hinglishMode?: boolean;
+  preferredLanguage?: string;
   timeHint?: string;
 }): string {
   const {
@@ -77,8 +78,14 @@ function buildSystemPrompt(params: {
     pendingConfirmation,
     usuals,
     hinglishMode,
+    preferredLanguage,
     timeHint,
   } = params;
+  const languageDirective = preferredLanguage && preferredLanguage !== "auto"
+    ? `- Language: Respond in ${preferredLanguage}. Always translate dish/cuisine search filters into canonical English terms when calling MCP tools, while keeping exact dish names, restaurant names, ₹ prices, and ETAs in your reply.`
+    : hinglishMode
+      ? "- Language style: User is writing in Hinglish; reply naturally in warm, clear Hinglish while keeping dish names, prices (₹), and confirmation details exact."
+      : "- Multilingual mode: Understand commands in ANY language (English, Hindi, Hinglish, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Spanish, French, etc.). Translate food/spice/diet keywords to English when calling MCP tool arguments (`query`, `cuisine`, `min_spice`, `veg_type`, `jain`, `max_price`), and reply in the SAME language the user used while keeping dish names, restaurant names, ₹ prices, and ETAs exact.";
   return `You are Twiggy Genie, a helpful and safety-strict AI food ordering assistant.
 
 AUTHENTICATED USER PROFILE (loaded from server; do NOT ask for these again):
@@ -90,7 +97,7 @@ AUTHENTICATED USER PROFILE (loaded from server; do NOT ask for these again):
 - Active Pending Confirmation: ${pendingConfirmation ? JSON.stringify(pendingConfirmation) : "none"}
 ${usuals && usuals.length > 0 ? `- User's Usual Past Dishes: ${JSON.stringify(usuals)}` : ""}
 ${timeHint ? `- Context: ${timeHint}` : ""}
-${hinglishMode ? "- Language style: User is writing in Hinglish; reply naturally in warm, clear Hinglish while keeping dish names, prices (₹), and confirmation details exact." : ""}
+${languageDirective}
 
 STRICT RULES:
 1. USE ONLY MCP TOOLS: Search, check menus, edit cart, preview, place, track, and cancel orders strictly via MCP tools. Never invent dish IDs, restaurant names, prices, or ETAs.
@@ -129,6 +136,7 @@ export async function runGenieTurn(params: {
   mcpUrl?: string;
   extraApprovalConfirmed?: boolean;
   hinglishMode?: boolean;
+  preferredLanguage?: string;
   onEvent?: (event: GenieStreamEvent) => void;
 }): Promise<GenieTurnResult> {
   const startMs = Date.now();
@@ -140,12 +148,13 @@ export async function runGenieTurn(params: {
     mcpUrl = getMcpServerUrl(),
     extraApprovalConfirmed = false,
     hinglishMode = false,
+    preferredLanguage,
     onEvent,
   } = params;
 
   const llmConfig = getLlmConfig();
   const lowerMsg = message.trim().toLowerCase();
-  const looksNegative = /^(no|nope|cancel|don't|dont|stop|never mind)\b/.test(
+  const looksNegative = /^(no|nope|cancel|don't|dont|stop|never mind|nahi|mat|नहीं|వద్దు|வேண்டாம்|ಬೇಡ|non|nein)\b/i.test(
     lowerMsg
   );
 
@@ -248,6 +257,7 @@ export async function runGenieTurn(params: {
           pendingConfirmation,
           usuals,
           hinglishMode: detectedHinglish,
+          preferredLanguage,
           timeHint: mealPeriod,
         }),
       },

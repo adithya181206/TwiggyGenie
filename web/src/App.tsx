@@ -16,18 +16,23 @@ import { CartPanel } from "./components/CartDrawer.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { ConnectMcpView } from "./components/ConnectMcpView.tsx";
 import { DineoutView } from "./components/DineoutView.tsx";
-import { GroupOrderView, type GroupState } from "./components/GroupOrderView.tsx";
+import {
+  GroupOrderView,
+  type GroupParticipantState,
+  type GroupState,
+} from "./components/GroupOrderView.tsx";
 import { OrdersView } from "./components/OrdersView.tsx";
 import {
   PaymentCheckoutView,
   type CheckoutPayload,
 } from "./components/PaymentCheckoutView.tsx";
-import { ProfileModal } from "./components/ProfileModal.tsx";
+import { ProfileView } from "./components/ProfileView.tsx";
 import { RestaurantsView } from "./components/RestaurantsView.tsx";
 import { api, ApiError, getApiUrl, streamGenieChat } from "./lib/api.ts";
 import type {
   CartView,
   ChatMessageItem,
+  MultiCartView,
   OrderPreview,
   OrderView,
   UserContext,
@@ -40,6 +45,7 @@ type TabId =
   | "orders"
   | "group"
   | "mcp"
+  | "profile"
   | "checkout";
 
 const TOKEN_STORAGE_KEY = "twiggy_genie_token";
@@ -57,10 +63,11 @@ export default function App() {
   const [user, setUser] = useState<UserContext | null>(null);
   const [booting, setBooting] = useState(Boolean(token));
   const [tab, setTab] = useState<TabId>(groupShareCode ? "group" : "chat");
-  const [profileOpen, setProfileOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
 
   const [cart, setCart] = useState<CartView | null>(null);
+  const [multiCart, setMultiCart] = useState<MultiCartView | null>(null);
+  const [multiRestaurantMode, setMultiRestaurantMode] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
 
   const [orders, setOrders] = useState<OrderView[]>([]);
@@ -70,12 +77,29 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [sendingChat, setSendingChat] = useState(false);
   const [activeToolName, setActiveToolName] = useState<string | null>(null);
-  const [hinglishMode, setHinglishMode] = useState(false);
+  const [preferredLanguage, setPreferredLanguage] = useState("auto");
+  const [speechLocale, setSpeechLocale] = useState("en-IN");
   const [voiceReplies, setVoiceReplies] = useState(false);
   const [usualChips, setUsualChips] = useState<string[]>([]);
   const [timePeriodLabel, setTimePeriodLabel] = useState("via /mcp");
   const [checkout, setCheckout] = useState<CheckoutPayload | null>(null);
+  const [guestCheckout, setGuestCheckout] = useState<CheckoutPayload | null>(
+    null
+  );
   const [globalError, setGlobalError] = useState<string | null>(null);
+
+  const refreshCarts = async (tok: string) => {
+    const [c, mc] = await Promise.all([
+      api.getCart(tok),
+      api.getMultiCart(tok),
+    ]);
+    setCart(c);
+    setMultiCart(mc);
+    if (mc.restaurant_count > 1) {
+      setMultiRestaurantMode(true);
+    }
+    return { cart: c, multiCart: mc };
+  };
 
   const loadOrders = async (tok: string) => {
     setOrdersLoading(true);
@@ -101,9 +125,10 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [u, c, o, us, ts] = await Promise.all([
+        const [u, c, mc, o, us, ts] = await Promise.all([
           api.getProfile(token),
           api.getCart(token),
+          api.getMultiCart(token).catch(() => null),
           api.listOrders(token),
           api.getUsualOrders(token).catch(() => ({ usuals: [] })),
           api.getTimeSuggestions(token).catch(() => ({ period: "meal", suggestions: [] })),
@@ -111,6 +136,8 @@ export default function App() {
         if (!cancelled) {
           setUser(u);
           setCart(c);
+          setMultiCart(mc);
+          if (mc && mc.restaurant_count > 1) setMultiRestaurantMode(true);
           setOrders(o.orders);
           const chips: string[] = [];
           if (us.usuals.length > 0) {
@@ -185,7 +212,7 @@ export default function App() {
     setToken(newToken);
     setUser(newUser);
     setMessages([]);
-    void api.getCart(newToken).then(setCart).catch(() => {});
+    void refreshCarts(newToken).catch(() => {});
     void loadOrders(newToken);
   };
 
@@ -194,6 +221,7 @@ export default function App() {
     setToken(null);
     setUser(null);
     setCart(null);
+    setMultiCart(null);
     setOrders([]);
     setMessages([]);
   };
@@ -231,7 +259,8 @@ export default function App() {
         {
           message: text,
           history: historyPayload,
-          hinglishMode,
+          hinglishMode: preferredLanguage === "Hindi / Hinglish",
+          preferredLanguage,
         },
         {
           onToolStart(ev) {
@@ -251,11 +280,15 @@ export default function App() {
             setCart((prev) => {
               if ((prev?.items.length ?? 0) === 0 && nextCart.items.length > 0) {
                 setCartOpen(true);
-              } else if (nextCart.items.length === 0) {
+              } else if (
+                nextCart.items.length === 0 &&
+                (multiCart?.total_items ?? 0) === 0
+              ) {
                 setCartOpen(false);
               }
               return nextCart;
             });
+            void api.getMultiCart(token).then(setMultiCart).catch(() => {});
           },
           onPreview(preview) {
             setMessages((prev) =>
@@ -283,10 +316,11 @@ export default function App() {
           },
           onDone(result) {
             setCart(result.cart);
+            void api.getMultiCart(token).then(setMultiCart).catch(() => {});
             if (voiceReplies && "speechSynthesis" in window && result.reply) {
               window.speechSynthesis.cancel();
               const utter = new SpeechSynthesisUtterance(result.reply.slice(0, 260));
-              utter.lang = "en-IN";
+              utter.lang = speechLocale;
               window.speechSynthesis.speak(utter);
             }
             setMessages((prev) =>
@@ -357,12 +391,39 @@ export default function App() {
         }
         return updated;
       });
+      const mc = await api.getMultiCart(token).catch(() => null);
+      if (mc) setMultiCart(mc);
     } catch (err) {
       if (err instanceof ApiError && err.code === "RESTAURANT_CONFLICT") {
         throw err;
       }
       setGlobalError(
         err instanceof ApiError ? err.message : "Failed to update cart."
+      );
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  const handleAddToMultiCart = async (dishId: string) => {
+    if (!token) return;
+    setCartBusy(true);
+    setGlobalError(null);
+    try {
+      const prevCount = multiCart?.total_items ?? 0;
+      const mc = await api.addMultiCartItem(token, {
+        dish_id: dishId,
+        quantity: 1,
+        mode: "add",
+      });
+      setMultiCart(mc);
+      setCart(mc.primary_cart);
+      if (prevCount === 0 && mc.total_items > 0) {
+        setCartOpen(true);
+      }
+    } catch (err) {
+      setGlobalError(
+        err instanceof ApiError ? err.message : "Failed to update multi-restaurant cart."
       );
     } finally {
       setCartBusy(false);
@@ -380,7 +441,33 @@ export default function App() {
         mode: "set",
       });
       setCart(updated);
-      if (updated.items.length === 0) {
+      const mc = await api.getMultiCart(token).catch(() => null);
+      if (mc) setMultiCart(mc);
+      if ((mc?.total_items ?? updated.items.length) === 0) {
+        setCartOpen(false);
+      }
+    } catch (err) {
+      setGlobalError(
+        err instanceof ApiError ? err.message : "Failed to update quantity."
+      );
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  const handleUpdateMultiQty = async (dishId: string, quantity: number) => {
+    if (!token) return;
+    setCartBusy(true);
+    setGlobalError(null);
+    try {
+      const mc = await api.addMultiCartItem(token, {
+        dish_id: dishId,
+        quantity: Math.max(0, quantity),
+        mode: "set",
+      });
+      setMultiCart(mc);
+      setCart(mc.primary_cart);
+      if (mc.total_items === 0) {
         setCartOpen(false);
       }
     } catch (err) {
@@ -396,8 +483,9 @@ export default function App() {
     if (!token) return;
     setCartBusy(true);
     try {
-      const cleared = await api.clearCart(token);
-      setCart(cleared);
+      const mc = await api.clearMultiCart(token);
+      setMultiCart(mc);
+      setCart(mc.primary_cart);
       setCartOpen(false);
     } finally {
       setCartBusy(false);
@@ -497,6 +585,73 @@ export default function App() {
     setTab("checkout");
   };
 
+  const handleStartCheckoutFromGroupShare = (
+    group: GroupState,
+    participant: GroupParticipantState
+  ) => {
+    const myItems = group.items.filter(
+      (i) => i.participant_id === participant.id
+    );
+    const shareTotal = myItems.reduce((s, i) => s + i.line_total, 0);
+    if (shareTotal > 2000) {
+      const ok = window.confirm(
+        `Your Smart Circle share is ₹${shareTotal} (> ₹2,000). Confirm extra approval before payment?`
+      );
+      if (!ok) return;
+    }
+    const payload: CheckoutPayload = {
+      kind: "group_share",
+      restaurantName: `${group.restaurant?.name ?? "Smart Circle"} · ${participant.display_name}`,
+      city: group.city,
+      items: myItems.map((i) => ({
+        name: i.dish_name,
+        quantity: i.quantity,
+        line_total: i.line_total,
+      })),
+      total: shareTotal,
+      shareCode: group.share_code,
+      participantId: participant.id,
+      extraApproval: shareTotal > 2000,
+      deliveryAddress:
+        user?.defaultAddress.addressLine ?? `${group.city} (Circle Delivery Address)`,
+    };
+    if (!token || !user) {
+      setGuestCheckout(payload);
+      return;
+    }
+    setCheckout(payload);
+    setTab("checkout");
+  };
+
+  const handleStartCheckoutMulti = () => {
+    if (!user || !multiCart || multiCart.buckets.length === 0) return;
+    if (multiCart.needs_extra_approval) {
+      const ok = window.confirm(
+        `Combined multi-restaurant total is ₹${multiCart.grand_total} (${multiCart.approval_reasons.join("; ")}). Confirm extra approval before proceeding to payment?`
+      );
+      if (!ok) return;
+    }
+    setCartOpen(false);
+    setCheckout({
+      kind: "multi",
+      restaurantName: `${multiCart.restaurant_count} Restaurants (${multiCart.buckets.map((b) => b.restaurant.name).join(" + ")})`,
+      city: user.defaultAddress.city,
+      etaMinutes: Math.max(...multiCart.buckets.map((b) => b.eta_minutes)),
+      items: multiCart.buckets.flatMap((b) =>
+        b.items.map((i) => ({
+          name: i.name,
+          quantity: i.quantity,
+          line_total: i.line_total,
+          sublabel: b.restaurant.name,
+        }))
+      ),
+      total: multiCart.grand_total,
+      extraApproval: multiCart.needs_extra_approval,
+      deliveryAddress: user.defaultAddress.addressLine,
+    });
+    setTab("checkout");
+  };
+
   const handlePlaceOrderDirectly = async (
     confirmationId: string,
     extraApproval: boolean,
@@ -578,7 +733,31 @@ export default function App() {
           token={null}
           userId={null}
           initialShareCode={groupShareCode}
+          onProceedShareCheckout={handleStartCheckoutFromGroupShare}
         />
+        {guestCheckout && (
+          <div className="mt-6">
+            <PaymentCheckoutView
+              checkout={guestCheckout}
+              onBack={() => setGuestCheckout(null)}
+              onCompletePayment={async (paymentInfo) => {
+                const res = await api.payGroupShare(guestCheckout.shareCode!, {
+                  participant_id: guestCheckout.participantId!,
+                  extra_approval: guestCheckout.extraApproval,
+                  payment_method: paymentInfo.methodLabel,
+                  payment_ref: paymentInfo.paymentRef,
+                });
+                return {
+                  order_number: res.order_number,
+                  eta_minutes: res.eta_minutes,
+                };
+              }}
+              onGoToOrders={() => {
+                setGuestCheckout(null);
+              }}
+            />
+          </div>
+        )}
       </div>
     );
   }
@@ -588,7 +767,9 @@ export default function App() {
   }
 
   const cartItemCount =
-    cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+    (multiCart?.restaurant_count ?? 0) > 1
+      ? multiCart!.total_items
+      : (cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0);
 
   return (
     <div className="h-screen flex flex-col bg-[#fffbf7]">
@@ -665,10 +846,16 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setProfileOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl border border-slate-200 hover:border-orange-300 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+            onClick={() => setTab("profile")}
+            className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+              tab === "profile"
+                ? "bg-orange-500 border-orange-500 text-white"
+                : "border-slate-200 hover:border-orange-300 text-slate-700"
+            }`}
           >
-            <UserIcon className="w-3.5 h-3.5 text-orange-500" />
+            <UserIcon
+              className={`w-3.5 h-3.5 ${tab === "profile" ? "text-white" : "text-orange-500"}`}
+            />
             <span className="hidden sm:inline">{user.user.name}</span>
           </button>
 
@@ -730,8 +917,11 @@ export default function App() {
                 messages={messages}
                 sending={sendingChat}
                 activeToolName={activeToolName}
-                hinglishMode={hinglishMode}
-                onToggleHinglish={() => setHinglishMode((v) => !v)}
+                preferredLanguage={preferredLanguage}
+                onChangeLanguage={(lang, locale) => {
+                  setPreferredLanguage(lang);
+                  setSpeechLocale(locale);
+                }}
                 voiceReplies={voiceReplies}
                 onToggleVoiceReplies={() => setVoiceReplies((v) => !v)}
                 usualChips={usualChips}
@@ -773,7 +963,13 @@ export default function App() {
 
           {tab === "restaurants" && (
             <div className="max-w-5xl mx-auto">
-              <RestaurantsView token={token} onAddToCart={handleAddToCart} />
+              <RestaurantsView
+                token={token}
+                multiRestaurantMode={multiRestaurantMode}
+                onToggleMultiRestaurant={setMultiRestaurantMode}
+                onAddToCart={handleAddToCart}
+                onAddToMultiCart={handleAddToMultiCart}
+              />
             </div>
           )}
 
@@ -797,6 +993,16 @@ export default function App() {
               userId={user.user.id}
               initialShareCode={groupShareCode}
               onProceedToCheckout={handleStartCheckoutFromGroup}
+              onProceedShareCheckout={handleStartCheckoutFromGroupShare}
+            />
+          )}
+
+          {tab === "profile" && (
+            <ProfileView
+              token={token}
+              user={user}
+              onUpdated={setUser}
+              onBack={() => setTab("chat")}
             />
           )}
 
@@ -804,7 +1010,13 @@ export default function App() {
             <PaymentCheckoutView
               checkout={checkout}
               onBack={() =>
-                setTab(checkout.kind === "group" ? "group" : "chat")
+                setTab(
+                  checkout.kind === "group" || checkout.kind === "group_share"
+                    ? "group"
+                    : checkout.kind === "multi"
+                      ? "restaurants"
+                      : "chat"
+                )
               }
               onCompletePayment={async (paymentInfo) => {
                 if (checkout.kind === "group" && checkout.shareCode) {
@@ -816,11 +1028,46 @@ export default function App() {
                   await loadOrders(token);
                   return { order_number: placed.order_number };
                 }
+                if (
+                  checkout.kind === "group_share" &&
+                  checkout.shareCode &&
+                  checkout.participantId
+                ) {
+                  const res = await api.payGroupShare(checkout.shareCode, {
+                    participant_id: checkout.participantId,
+                    extra_approval: checkout.extraApproval,
+                    payment_method: paymentInfo.methodLabel,
+                    payment_ref: paymentInfo.paymentRef,
+                  });
+                  await loadOrders(token);
+                  return {
+                    order_number: res.order_number,
+                    eta_minutes: res.eta_minutes,
+                  };
+                }
+                if (checkout.kind === "multi") {
+                  const res = await api.placeMultiOrders(token, {
+                    extra_approval: checkout.extraApproval,
+                    payment_method: paymentInfo.methodLabel,
+                    payment_ref: paymentInfo.paymentRef,
+                  });
+                  await refreshCarts(token);
+                  await loadOrders(token);
+                  return {
+                    order_number: res.orders
+                      .map((o) => o.order_number)
+                      .join(", "),
+                    eta_minutes: Math.max(
+                      ...res.orders.map((o) => o.eta_minutes)
+                    ),
+                  };
+                }
                 const placed = await handlePlaceOrderDirectly(
                   checkout.confirmationId!,
                   checkout.extraApproval,
                   paymentInfo
                 );
+                await refreshCarts(token).catch(() => {});
                 return {
                   order_number: placed.order_number,
                   eta_minutes: placed.eta_minutes,
@@ -854,25 +1101,19 @@ export default function App() {
           >
             <CartPanel
               cart={cart}
+              multiCart={multiCart}
               loading={cartBusy}
               onUpdateQty={handleUpdateCartQty}
+              onUpdateMultiQty={handleUpdateMultiQty}
               onClear={handleClearCart}
               onPreview={async () => {
                 await handlePreviewFromUi();
               }}
+              onCheckoutMulti={handleStartCheckoutMulti}
               onCloseMobile={() => setCartOpen(false)}
             />
           </div>
         </div>
-      )}
-
-      {profileOpen && (
-        <ProfileModal
-          token={token}
-          user={user}
-          onClose={() => setProfileOpen(false)}
-          onUpdated={setUser}
-        />
       )}
     </div>
   );

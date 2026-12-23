@@ -108,12 +108,27 @@ const SUGGESTED_PROMPTS = [
   "Light dinner options",
 ];
 
+const CHAT_LANGUAGES = [
+  { code: "auto", label: "Auto (Any Language)", speech: "en-IN" },
+  { code: "English", label: "English", speech: "en-IN" },
+  { code: "Hindi / Hinglish", label: "हिंदी / Hinglish", speech: "hi-IN" },
+  { code: "Telugu", label: "తెలుగు (Telugu)", speech: "te-IN" },
+  { code: "Tamil", label: "தமிழ் (Tamil)", speech: "ta-IN" },
+  { code: "Kannada", label: "ಕನ್ನಡ (Kannada)", speech: "kn-IN" },
+  { code: "Malayalam", label: "മലയാളം (Malayalam)", speech: "ml-IN" },
+  { code: "Marathi", label: "मराठी (Marathi)", speech: "mr-IN" },
+  { code: "Bengali", label: "বাংলা (Bengali)", speech: "bn-IN" },
+  { code: "Gujarati", label: "ગુજરાતી (Gujarati)", speech: "gu-IN" },
+  { code: "Spanish", label: "Español", speech: "es-ES" },
+  { code: "French", label: "Français", speech: "fr-FR" },
+] as const;
+
 export function ChatView({
   messages,
   sending,
   activeToolName,
-  hinglishMode,
-  onToggleHinglish,
+  preferredLanguage,
+  onChangeLanguage,
   voiceReplies,
   onToggleVoiceReplies,
   usualChips,
@@ -128,8 +143,8 @@ export function ChatView({
   messages: ChatMessageItem[];
   sending: boolean;
   activeToolName: string | null;
-  hinglishMode: boolean;
-  onToggleHinglish: () => void;
+  preferredLanguage: string;
+  onChangeLanguage: (lang: string, speechLocale: string) => void;
   voiceReplies: boolean;
   onToggleVoiceReplies: () => void;
   usualChips: string[];
@@ -152,6 +167,10 @@ export function ChatView({
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
 
+  const currentLangMeta =
+    CHAT_LANGUAGES.find((l) => l.code === preferredLanguage) ??
+    CHAT_LANGUAGES[0];
+
   const handleVoiceInput = () => {
     const SR =
       (window as unknown as { SpeechRecognition?: new () => unknown })
@@ -170,7 +189,7 @@ export function ChatView({
       onend: () => void;
       start: () => void;
     };
-    recognition.lang = hinglishMode ? "en-IN" : "en-IN";
+    recognition.lang = currentLangMeta.speech;
     recognition.interimResults = false;
     setListening(true);
     recognition.onresult = (ev) => {
@@ -227,17 +246,24 @@ export function ChatView({
             )}
             Voice
           </button>
-          <button
-            type="button"
-            onClick={onToggleHinglish}
-            className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition cursor-pointer ${
-              hinglishMode
-                ? "bg-orange-500 text-white border-orange-500"
-                : "bg-white text-slate-600 border-slate-200 hover:border-orange-300"
-            }`}
+          <select
+            value={preferredLanguage}
+            onChange={(e) => {
+              const found = CHAT_LANGUAGES.find((l) => l.code === e.target.value);
+              onChangeLanguage(
+                e.target.value,
+                found?.speech ?? "en-IN"
+              );
+            }}
+            className="text-xs font-semibold px-2.5 py-1 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-orange-300 cursor-pointer"
+            title="Chat & Voice Language"
           >
-            {hinglishMode ? "Hinglish: ON" : "Hinglish: OFF"}
-          </button>
+            {CHAT_LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -404,11 +430,7 @@ export function ChatView({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           disabled={sending}
-          placeholder={
-            hinglishMode
-              ? "Kuch spicy veg mangwao under 300..."
-              : "Ask Genie to find dishes, edit your cart, or place an order..."
-          }
+          placeholder="Ask Genie in any language (English, हिंदी, తెలుగు, தமிழ், Hinglish...) to order safely"
           className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 disabled:bg-slate-50"
         />
         <button

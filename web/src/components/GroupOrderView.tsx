@@ -16,10 +16,22 @@ import {
 import { api, ApiError } from "../lib/api.ts";
 import type { DietType } from "../types.ts";
 
+export interface GroupParticipantState {
+  id: string;
+  display_name: string;
+  diet: string;
+  allergens: string[];
+  share_total?: number;
+  paid?: boolean;
+  paid_at?: string | null;
+  payment_method?: string | null;
+}
+
 export interface GroupState {
   id: string;
   share_code: string;
   title: string;
+  billing_mode?: "HOST_PAYS" | "SPLIT_INDIVIDUAL";
   status: string;
   order_id: string | null;
   city: string;
@@ -27,12 +39,7 @@ export interface GroupState {
   restaurant: { id: string; name: string; city: string; cuisine: string } | null;
   effective_diet: string;
   blocked_allergens: string[];
-  participants: Array<{
-    id: string;
-    display_name: string;
-    diet: string;
-    allergens: string[];
-  }>;
+  participants: GroupParticipantState[];
   items: Array<{
     id: string;
     dish_id: string;
@@ -65,13 +72,21 @@ export function GroupOrderView({
   userId,
   initialShareCode,
   onProceedToCheckout,
+  onProceedShareCheckout,
 }: {
   token: string | null;
   userId: string | null;
   initialShareCode?: string | null;
   onProceedToCheckout?: (group: GroupState) => void;
+  onProceedShareCheckout?: (
+    group: GroupState,
+    participant: GroupParticipantState
+  ) => void;
 }) {
   const [title, setTitle] = useState("Team Smart Circle");
+  const [createBillingMode, setCreateBillingMode] = useState<
+    "HOST_PAYS" | "SPLIT_INDIVIDUAL"
+  >("SPLIT_INDIVIDUAL");
   const [shareInput, setShareInput] = useState(initialShareCode || "");
   const [group, setGroup] = useState<GroupState | null>(null);
   const [myGroups, setMyGroups] = useState<Array<Record<string, unknown>>>([]);
@@ -151,7 +166,11 @@ export function GroupOrderView({
     setLoading(true);
     setError(null);
     try {
-      const g = (await api.createGroup(token, title)) as unknown as GroupState;
+      const g = (await api.createGroup(
+        token,
+        title,
+        createBillingMode
+      )) as unknown as GroupState;
       setGroup(g);
       setParticipantId(g.participants[0]?.id ?? null);
       const dRes = await api.searchGroupDishes(g.share_code);
@@ -286,12 +305,41 @@ export function GroupOrderView({
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 placeholder="Team Smart Circle"
               />
+              <div>
+                <p className="text-[11px] font-semibold text-slate-600 mb-1.5">
+                  Payment Mode
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCreateBillingMode("SPLIT_INDIVIDUAL")}
+                    className={`px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      createBillingMode === "SPLIT_INDIVIDUAL"
+                        ? "bg-orange-500 text-white border-orange-500"
+                        : "bg-slate-50 text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    Pay Individually
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateBillingMode("HOST_PAYS")}
+                    className={`px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      createBillingMode === "HOST_PAYS"
+                        ? "bg-orange-500 text-white border-orange-500"
+                        : "bg-slate-50 text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    Host Pays Full Bill
+                  </button>
+                </div>
+              </div>
               <button
                 type="submit"
                 disabled={loading}
                 className="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold cursor-pointer"
               >
-                Create Smart Circle Link
+                Create Smart Circle Link & QR
               </button>
             </form>
           )}
@@ -462,27 +510,85 @@ export function GroupOrderView({
               </div>
             )}
 
-            <div className="rounded-xl bg-orange-50/70 border border-orange-100 p-3 text-xs space-y-1">
-              <p className="font-semibold text-orange-800 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4" />
-                Smart Circle Shield: Diet ={" "}
-                <span className="uppercase">{group.effective_diet}</span> ·
-                Blocked Allergens:{" "}
-                {group.blocked_allergens.join(", ") || "none"}
-              </p>
-              <div className="flex flex-wrap gap-1.5 pt-1">
+            <div className="rounded-xl bg-orange-50/70 border border-orange-100 p-3 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-orange-800 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4" />
+                  Smart Circle Shield: Diet ={" "}
+                  <span className="uppercase">{group.effective_diet}</span> ·
+                  Blocked Allergens:{" "}
+                  {group.blocked_allergens.join(", ") || "none"}
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-600">
+                    Billing:
+                  </span>
+                  {token && userId === group.owner_user_id && group.status === "OPEN" && !group.participants.some((p) => p.paid) ? (
+                    <div className="inline-flex rounded-lg border border-orange-200 bg-white overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const updated = (await api.updateGroupBillingMode(
+                            token,
+                            group.share_code,
+                            "SPLIT_INDIVIDUAL"
+                          )) as unknown as GroupState;
+                          setGroup(updated);
+                        }}
+                        className={`px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                          group.billing_mode === "SPLIT_INDIVIDUAL"
+                            ? "bg-orange-500 text-white"
+                            : "text-slate-600 hover:bg-orange-50"
+                        }`}
+                      >
+                        Individual Pay
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const updated = (await api.updateGroupBillingMode(
+                            token,
+                            group.share_code,
+                            "HOST_PAYS"
+                          )) as unknown as GroupState;
+                          setGroup(updated);
+                        }}
+                        className={`px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                          (group.billing_mode ?? "HOST_PAYS") === "HOST_PAYS"
+                            ? "bg-orange-500 text-white"
+                            : "text-slate-600 hover:bg-orange-50"
+                        }`}
+                      >
+                        Host Pays All
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-orange-200 font-bold text-orange-700 text-[11px]">
+                      {group.billing_mode === "SPLIT_INDIVIDUAL"
+                        ? "Pay Individually"
+                        : "Host Pays Full Bill"}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {group.participants.map((p) => {
-                  const split = memberTotals.get(p.display_name) ?? 0;
+                  const split = p.share_total ?? memberTotals.get(p.display_name) ?? 0;
                   return (
                     <span
                       key={p.id}
-                      className="px-2.5 py-0.5 rounded-full bg-white border border-orange-200 text-[11px] text-slate-700"
+                      className={`px-2.5 py-0.5 rounded-full border text-[11px] ${
+                        p.paid
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                          : "bg-white border-orange-200 text-slate-700"
+                      }`}
                     >
                       {p.display_name} ({p.diet}
                       {p.allergens.length > 0
                         ? `, no ${p.allergens.join("/")}`
                         : ""}
                       ) · <strong className="text-orange-600">₹{split}</strong>
+                      {p.paid && " · Paid ✓"}
                     </span>
                   );
                 })}
@@ -706,7 +812,65 @@ export function GroupOrderView({
               {group.status === "ORDERED" ? (
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 flex items-center gap-1.5 font-semibold">
                   <CheckCircle2 className="w-4 h-4" />
-                  Smart Circle order has been placed by the host!
+                  {group.billing_mode === "SPLIT_INDIVIDUAL"
+                    ? "All individual Smart Circle shares have been paid and ordered!"
+                    : "Smart Circle order has been placed by the host!"}
+                </div>
+              ) : group.billing_mode === "SPLIT_INDIVIDUAL" ? (
+                <div className="space-y-2 pt-1">
+                  <p className="text-[11px] font-semibold text-slate-600">
+                    Individual Split Payment — each person pays only for their own items:
+                  </p>
+                  {group.participants
+                    .filter(
+                      (p) =>
+                        (p.share_total ?? memberTotals.get(p.display_name) ?? 0) >
+                        0
+                    )
+                    .map((p) => {
+                      const share =
+                        p.share_total ?? memberTotals.get(p.display_name) ?? 0;
+                      const isMeOrHost =
+                        p.id === participantId || userId === group.owner_user_id;
+                      return (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs bg-slate-50/70"
+                        >
+                          <div>
+                            <p className="font-bold text-slate-900">
+                              {p.display_name}
+                            </p>
+                            <p className="text-slate-500">
+                              Share: <strong className="text-orange-600">₹{share}</strong>
+                              {p.paid && p.payment_method
+                                ? ` · Paid via ${p.payment_method}`
+                                : ""}
+                            </p>
+                          </div>
+                          {p.paid ? (
+                            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-700 font-bold">
+                              Paid ✓
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={
+                                loading ||
+                                group.warnings.length > 0 ||
+                                !isMeOrHost
+                              }
+                              onClick={() => onProceedShareCheckout?.(group, p)}
+                              className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-bold cursor-pointer"
+                            >
+                              {p.id === participantId
+                                ? `Pay My Share (₹${share})`
+                                : `Pay Share (₹${share})`}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               ) : (
                 userId === group.owner_user_id &&

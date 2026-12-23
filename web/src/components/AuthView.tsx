@@ -1,26 +1,7 @@
 import { useState } from "react";
-import { Flame, ShieldCheck, Sparkles } from "lucide-react";
+import { ShieldCheck, Sparkles } from "lucide-react";
 import { api, ApiError } from "../lib/api.ts";
-import type { DietType, SupportedCity, UserContext } from "../types.ts";
-
-const CITIES: SupportedCity[] = [
-  "Bengaluru",
-  "Mumbai",
-  "Delhi",
-  "Hyderabad",
-  "Chennai",
-  "Pune",
-];
-
-const ALLERGENS = [
-  "peanut",
-  "tree_nut",
-  "dairy",
-  "gluten",
-  "soy",
-  "egg",
-  "shellfish",
-];
+import type { UserContext } from "../types.ts";
 
 export function AuthView({
   onAuth,
@@ -28,21 +9,11 @@ export function AuthView({
   onAuth: (token: string, user: UserContext) => void;
 }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [name, setName] = useState("");
-  const [city, setCity] = useState<SupportedCity>("Bengaluru");
-  const [diet, setDiet] = useState<DietType>("veg");
-  const [allergens, setAllergens] = useState<string[]>([]);
-  const [budget, setBudget] = useState<string>("500");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const toggleAllergen = (a: string) => {
-    setAllergens((prev) =>
-      prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]
-    );
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,19 +21,12 @@ export function AuthView({
     setLoading(true);
     try {
       if (mode === "login") {
-        const res = await api.login({ email, password });
+        const res = await api.login({ identifier, password });
         onAuth(res.token, res.user);
       } else {
-        const parsedBudget =
-          budget.trim() && Number(budget) > 0 ? Number(budget) : null;
         const res = await api.signup({
-          email,
+          name: name.trim(),
           password,
-          name: name.trim() || "Guest",
-          city,
-          diet,
-          allergens,
-          defaultBudget: parsedBudget,
         });
         onAuth(res.token, res.user);
       }
@@ -97,7 +61,7 @@ export function AuthView({
               setMode("login");
               setError(null);
             }}
-            className={`py-2 text-sm font-semibold rounded-lg transition ${
+            className={`py-2 text-sm font-semibold rounded-lg transition cursor-pointer ${
               mode === "login"
                 ? "bg-white text-orange-600 shadow-sm"
                 : "text-slate-600 hover:text-slate-900"
@@ -111,7 +75,7 @@ export function AuthView({
               setMode("signup");
               setError(null);
             }}
-            className={`py-2 text-sm font-semibold rounded-lg transition ${
+            className={`py-2 text-sm font-semibold rounded-lg transition cursor-pointer ${
               mode === "signup"
                 ? "bg-white text-orange-600 shadow-sm"
                 : "text-slate-600 hover:text-slate-900"
@@ -128,7 +92,7 @@ export function AuthView({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === "signup" && (
+          {mode === "signup" ? (
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Name
@@ -142,21 +106,21 @@ export function AuthView({
                 className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               />
             </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Name or Email
+              </label>
+              <input
+                type="text"
+                required
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="Adithya or you@example.com"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+              />
+            </div>
           )}
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Email
-            </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-            />
-          </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -174,81 +138,11 @@ export function AuthView({
           </div>
 
           {mode === "signup" && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    City
-                  </label>
-                  <select
-                    value={city}
-                    onChange={(e) => setCity(e.target.value as SupportedCity)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-orange-400"
-                  >
-                    {CITIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Diet
-                  </label>
-                  <select
-                    value={diet}
-                    onChange={(e) => setDiet(e.target.value as DietType)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-orange-400"
-                  >
-                    <option value="veg">Veg</option>
-                    <option value="jain">Jain</option>
-                    <option value="eggetarian">Eggetarian</option>
-                    <option value="nonveg">Non-Veg</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Default Budget (₹, optional)
-                </label>
-                <input
-                  type="number"
-                  min={50}
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                  placeholder="500"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Allergens to Block
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {ALLERGENS.map((a) => {
-                    const active = allergens.includes(a);
-                    return (
-                      <button
-                        key={a}
-                        type="button"
-                        onClick={() => toggleAllergen(a)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-medium border transition ${
-                          active
-                            ? "bg-orange-500 text-white border-orange-500"
-                            : "bg-slate-50 text-slate-600 border-slate-200 hover:border-orange-300"
-                        }`}
-                      >
-                        {a.replace("_", " ")}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
+            <p className="text-[11px] text-slate-500 bg-orange-50/70 border border-orange-100 rounded-xl px-3 py-2">
+              Quick account creation — just your name and password. You can set
+              your email, city, diet, allergies, budget, and delivery addresses
+              in the Profile page right after signing in.
+            </p>
           )}
 
           <button
@@ -259,32 +153,16 @@ export function AuthView({
             {loading
               ? "Please wait..."
               : mode === "login"
-                ? "Sign In to Twiggy Genie"
-                : "Create Account & Start Ordering"}
+                ? "Sign In"
+                : "Create Account"}
           </button>
-
-          {mode === "login" && (
-            <button
-              type="button"
-              onClick={() => {
-                setEmail("demo@twiggy.dev");
-                setPassword("DemoPass123!");
-              }}
-              className="w-full py-2 px-4 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-semibold transition cursor-pointer"
-            >
-              Fill Seeded Demo Login (demo@twiggy.dev)
-            </button>
-          )}
         </form>
 
-        <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-          <span className="flex items-center gap-1">
-            <ShieldCheck className="w-4 h-4 text-orange-500" />
-            Allergens & diet enforced in backend
-          </span>
-          <span className="flex items-center gap-1">
-            <Flame className="w-4 h-4 text-orange-500" />
-            MCP Ready
+        <div className="mt-5 pt-4 border-t border-slate-100 flex items-center gap-2 text-xs text-slate-500">
+          <ShieldCheck className="w-4 h-4 text-orange-500 shrink-0" />
+          <span>
+            Diet, allergen, and budget guardrails are enforced on every order and
+            MCP tool call.
           </span>
         </div>
       </div>

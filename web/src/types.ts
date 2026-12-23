@@ -28,6 +28,15 @@ export interface UserContext {
     lat: number;
     lng: number;
   };
+  addresses?: Array<{
+    id: string;
+    label: string;
+    city: SupportedCity;
+    addressLine: string;
+    lat: number;
+    lng: number;
+    isDefault: boolean;
+  }>;
 }
 
 export interface DishSummary {
@@ -96,6 +105,29 @@ export interface CartView {
     max_total: number | null;
   };
   warnings: string[];
+}
+
+export interface MultiCartBucket {
+  restaurant: {
+    id: string;
+    name: string;
+    city: string;
+    cuisine: string;
+    open_now: boolean;
+  };
+  items: Array<CartItemView & { source: "primary" | "multi" }>;
+  subtotal: number;
+  eta_minutes: number;
+}
+
+export interface MultiCartView {
+  primary_cart: CartView;
+  buckets: MultiCartBucket[];
+  restaurant_count: number;
+  total_items: number;
+  grand_total: number;
+  needs_extra_approval: boolean;
+  approval_reasons: string[];
 }
 
 export interface OrderPreview {
