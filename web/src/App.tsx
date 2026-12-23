@@ -323,16 +323,31 @@ export default function App() {
             void api.getMultiCart(token).then(setMultiCart).catch(() => {});
             if (voiceReplies && "speechSynthesis" in window && result.reply) {
               window.speechSynthesis.cancel();
-              const utter = new SpeechSynthesisUtterance(result.reply.slice(0, 500));
+              // Keep utterance concise (<200 chars) + watchdog timer so Chrome never hangs without firing onend
+              const cleanSpeech = result.reply
+                .replace(/[*_`#]/g, "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 220);
+              const utter = new SpeechSynthesisUtterance(cleanSpeech);
               utter.lang = speechLocale;
+              let settled = false;
+              const finishTts = () => {
+                if (settled) return;
+                settled = true;
+                window.dispatchEvent(new Event("twiggy-tts-end"));
+              };
+              const watchdog = window.setTimeout(finishTts, 16000);
               utter.onstart = () => {
                 window.dispatchEvent(new Event("twiggy-tts-start"));
               };
               utter.onend = () => {
-                window.dispatchEvent(new Event("twiggy-tts-end"));
+                window.clearTimeout(watchdog);
+                finishTts();
               };
               utter.onerror = () => {
-                window.dispatchEvent(new Event("twiggy-tts-end"));
+                window.clearTimeout(watchdog);
+                finishTts();
               };
               window.speechSynthesis.speak(utter);
             }

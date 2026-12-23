@@ -146,7 +146,8 @@ function cancelSpeechOutput() {
   }
 }
 
-const WAKE_WORD_REGEX = /\b(?:hello|helo)\s+ge(?:nie|ni|ny|anie|ney)\b/i;
+const WAKE_WORD_REGEX =
+  /\b(?:hello|helo|hlo|hey|hi)\s+(?:g[ei]+n+[iey]+|j[ei]+n+[iey]+|z[ei]+n+[iey]+|g[ei]+n+e|jeanie)\b/i;
 
 export function ChatView({
   messages,
@@ -188,10 +189,13 @@ export function ChatView({
   const [listening, setListening] = useState(false);
   const [wakeMode, setWakeMode] = useState(false);
   const [wakeCapturing, setWakeCapturing] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [pendingVoiceCmd, setPendingVoiceCmd] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const manualRecRef = useRef<SpeechRecognitionLike | null>(null);
   const wakeRecRef = useRef<SpeechRecognitionLike | null>(null);
   const wakeSilenceTimerRef = useRef<number | null>(null);
+  const wakeCaptureTimeoutRef = useRef<number | null>(null);
   const ttsSpeakingRef = useRef(false);
   const onSendRef = useRef(onSendMessage);
   onSendRef.current = onSendMessage;
@@ -201,6 +205,16 @@ export function ChatView({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
+
+  // Flush any queued voice command as soon as Genie finishes the active turn
+  useEffect(() => {
+    if (!sending && pendingVoiceCmd) {
+      const nextCmd = pendingVoiceCmd;
+      setPendingVoiceCmd(null);
+      cancelSpeechOutput();
+      void onSendRef.current(nextCmd);
+    }
+  }, [sending, pendingVoiceCmd]);
 
   const currentLangMeta =
     CHAT_LANGUAGES.find((l) => l.code === preferredLanguage) ??
@@ -228,6 +242,10 @@ export function ChatView({
         window.clearTimeout(wakeSilenceTimerRef.current);
         wakeSilenceTimerRef.current = null;
       }
+      if (wakeCaptureTimeoutRef.current) {
+        window.clearTimeout(wakeCaptureTimeoutRef.current);
+        wakeCaptureTimeoutRef.current = null;
+      }
       setWakeCapturing(false);
       try {
         wakeRecRef.current?.stop();
@@ -244,32 +262,59 @@ export function ChatView({
       (window as unknown as { webkitSpeechRecognition?: new () => unknown })
         .webkitSpeechRecognition;
     if (!SR) {
-      alert(
-        'Hands-free "Hello Genie" voice mode requires a browser supporting Web Speech API (Chrome/Edge).'
+      setVoiceError(
+        'Hands-free "Hello Genie" requires Chrome or Edge Web Speech API.'
       );
       setWakeMode(false);
       return;
     }
 
+    setVoiceError(null);
     let cancelled = false;
     let activeCapture = false;
     let lastCommand = "";
     let processedIndex = 0;
 
-    const dispatchCapturedCommand = (cmd: string) => {
-      const cleaned = cmd.trim();
-      activeCapture = false;
-      lastCommand = "";
-      setWakeCapturing(false);
+    const clearTimers = () => {
       if (wakeSilenceTimerRef.current) {
         window.clearTimeout(wakeSilenceTimerRef.current);
         wakeSilenceTimerRef.current = null;
       }
-      if (cleaned && !sendingRef.current) {
-        cancelSpeechOutput();
-        setInput("");
+      if (wakeCaptureTimeoutRef.current) {
+        window.clearTimeout(wakeCaptureTimeoutRef.current);
+        wakeCaptureTimeoutRef.current = null;
+      }
+    };
+
+    const resetCapture = () => {
+      clearTimers();
+      activeCapture = false;
+      lastCommand = "";
+      setWakeCapturing(false);
+    };
+
+    const dispatchCapturedCommand = (cmd: string) => {
+      const cleaned = cmd.trim();
+      resetCapture();
+      if (!cleaned) return;
+      cancelSpeechOutput();
+      setInput("");
+      if (sendingRef.current) {
+        setPendingVoiceCmd(cleaned);
+      } else {
         void onSendRef.current(cleaned);
       }
+    };
+
+    const armInactivityTimeout = () => {
+      if (wakeCaptureTimeoutRef.current) {
+        window.clearTimeout(wakeCaptureTimeoutRef.current);
+      }
+      wakeCaptureTimeoutRef.current = window.setTimeout(() => {
+        if (activeCapture && !lastCommand.trim()) {
+          resetCapture();
+        }
+      }, 10000);
     };
 
     const startWakeRec = () => {
@@ -279,17 +324,9 @@ export function ChatView({
       rec.continuous = true;
       rec.interimResults = true;
       processedIndex = 0;
+      let restartDelay = 250;
 
       rec.onresult = (ev) => {
-        if (ttsSpeakingRef.current && !activeCapture) {
-          // Ignore speaker echo unless user says "Hello Genie" to barge-in
-          let latestTxt = "";
-          for (let i = ev.resultIndex ?? 0; i < ev.results.length; i++) {
-            latestTxt += " " + (ev.results[i]?.[0]?.transcript ?? "");
-          }
-          if (!WAKE_WORD_REGEX.test(latestTxt)) return;
-        }
-
         let transcript = "";
         for (let i = processedIndex; i < ev.results.length; i++) {
           transcript += " " + (ev.results[i]?.[0]?.transcript ?? "");
@@ -297,24 +334,39 @@ export function ChatView({
         transcript = transcript.trim();
         if (!transcript) return;
 
+        // Even if TTS is currently speaking, check the full buffer for "Hello Genie" barge-in
         if (!activeCapture) {
           const match = WAKE_WORD_REGEX.exec(transcript);
-          if (match) {
-            cancelSpeechOutput();
-            activeCapture = true;
-            setWakeCapturing(true);
-            const afterWake = transcript
-              .slice(match.index + match[0].length)
-              .replace(/^[\s,.:;!?-]+/, "");
-            lastCommand = afterWake;
-            setInput(afterWake);
+          if (!match) {
+            // Keep result cursor moving so stale non-wake noise never accumulates across minutes
+            if (
+              ev.results.length > 0 &&
+              ev.results[ev.results.length - 1]?.isFinal &&
+              !ttsSpeakingRef.current
+            ) {
+              // Keep at least the last finalized chunk in case "Hello" and "Genie" split across two results
+              processedIndex = Math.max(0, ev.results.length - 1);
+            }
+            return;
           }
+
+          cancelSpeechOutput();
+          activeCapture = true;
+          setWakeCapturing(true);
+          armInactivityTimeout();
+
+          const afterWake = transcript
+            .slice(match.index + match[0].length)
+            .replace(/^[\s,.:;!?-]+/, "");
+          lastCommand = afterWake;
+          setInput(afterWake);
         } else {
-          // If wake word appears again inside buffer, use text after last wake word
-          const match = WAKE_WORD_REGEX.exec(transcript);
-          const cmd = match
+          // If wake word is repeated mid-stream, take everything after the latest match
+          const allMatches = [...transcript.matchAll(new RegExp(WAKE_WORD_REGEX.source, "gi"))];
+          const lastMatch = allMatches[allMatches.length - 1];
+          const cmd = lastMatch && lastMatch.index !== undefined
             ? transcript
-                .slice(match.index + match[0].length)
+                .slice(lastMatch.index + lastMatch[0].length)
                 .replace(/^[\s,.:;!?-]+/, "")
             : transcript;
           lastCommand = cmd;
@@ -326,7 +378,7 @@ export function ChatView({
             window.clearTimeout(wakeSilenceTimerRef.current);
           }
           const latestChunk = ev.results[ev.results.length - 1];
-          const delay = latestChunk?.isFinal ? 950 : 1600;
+          const delay = latestChunk?.isFinal ? 850 : 1450;
           wakeSilenceTimerRef.current = window.setTimeout(() => {
             processedIndex = ev.results.length;
             dispatchCapturedCommand(lastCommand);
@@ -334,25 +386,38 @@ export function ChatView({
         }
       };
 
-      rec.onerror = () => {
-        // Recover on transient no-speech errors while wake mode stays active
-      };
-      rec.onend = () => {
-        if (!cancelled) {
-          if (activeCapture && lastCommand.trim()) {
-            dispatchCapturedCommand(lastCommand);
-          }
-          window.setTimeout(() => {
-            if (!cancelled) startWakeRec();
-          }, 250);
+      rec.onerror = (ev) => {
+        const errCode = ev?.error;
+        if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+          setVoiceError(
+            "Microphone access blocked. Allow microphone permission in your browser to use voice commands."
+          );
+          cancelled = true;
+          setWakeMode(false);
+          return;
         }
+        if (errCode === "network" || errCode === "aborted") {
+          restartDelay = 500;
+        }
+      };
+
+      rec.onend = () => {
+        if (cancelled || wakeRecRef.current !== rec) return;
+        if (activeCapture && lastCommand.trim()) {
+          dispatchCapturedCommand(lastCommand);
+        }
+        window.setTimeout(() => {
+          if (!cancelled) startWakeRec();
+        }, restartDelay);
       };
 
       wakeRecRef.current = rec;
       try {
         rec.start();
       } catch {
-        // ignore double-start
+        window.setTimeout(() => {
+          if (!cancelled && wakeRecRef.current === rec) startWakeRec();
+        }, 400);
       }
     };
 
@@ -360,16 +425,14 @@ export function ChatView({
 
     return () => {
       cancelled = true;
-      if (wakeSilenceTimerRef.current) {
-        window.clearTimeout(wakeSilenceTimerRef.current);
-        wakeSilenceTimerRef.current = null;
-      }
+      clearTimers();
+      const active = wakeRecRef.current;
+      wakeRecRef.current = null;
       try {
-        wakeRecRef.current?.stop();
+        active?.stop();
       } catch {
         // ignore stop errors
       }
-      wakeRecRef.current = null;
       setWakeCapturing(false);
     };
   }, [wakeMode, currentLangMeta.speech]);
@@ -377,6 +440,7 @@ export function ChatView({
   const handleVoiceInput = () => {
     // Always stop ongoing Genie voice output when Mic is toggled
     cancelSpeechOutput();
+    setVoiceError(null);
 
     if (listening) {
       try {
@@ -394,7 +458,7 @@ export function ChatView({
       (window as unknown as { webkitSpeechRecognition?: new () => unknown })
         .webkitSpeechRecognition;
     if (!SR) {
-      alert("Voice input requires a browser supporting Web Speech API (Chrome/Edge).");
+      setVoiceError("Voice input requires Chrome or Edge Web Speech API.");
       return;
     }
 
@@ -414,11 +478,15 @@ export function ChatView({
     const submitCaptured = () => {
       if (sent) return;
       const finalCmd = captured.replace(WAKE_WORD_REGEX, "").trim();
-      if (finalCmd && !sendingRef.current) {
+      if (finalCmd) {
         sent = true;
         cancelSpeechOutput();
         setInput("");
-        void onSendRef.current(finalCmd);
+        if (sendingRef.current) {
+          setPendingVoiceCmd(finalCmd);
+        } else {
+          void onSendRef.current(finalCmd);
+        }
       }
     };
 
@@ -439,7 +507,14 @@ export function ChatView({
         submitCaptured();
       }
     };
-    recognition.onerror = () => setListening(false);
+    recognition.onerror = (ev) => {
+      setListening(false);
+      if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+        setVoiceError(
+          "Microphone access blocked. Allow microphone permission in browser settings."
+        );
+      }
+    };
     recognition.onend = () => {
       setListening(false);
       submitCaptured();
@@ -675,6 +750,48 @@ export function ChatView({
         )}
         <div ref={endRef} />
       </div>
+
+      {(wakeMode || listening || voiceError || pendingVoiceCmd) && (
+        <div
+          className={`px-4 py-1.5 text-xs font-medium flex items-center justify-between border-t ${
+            voiceError
+              ? "bg-red-50 border-red-200 text-red-700"
+              : wakeCapturing || listening
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-orange-50/70 border-orange-100 text-orange-800"
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                voiceError
+                  ? "bg-red-500"
+                  : wakeCapturing || listening
+                    ? "bg-emerald-500 animate-ping"
+                    : "bg-orange-500 animate-pulse"
+              }`}
+            />
+            {voiceError
+              ? voiceError
+              : pendingVoiceCmd
+                ? `Queued command: "${pendingVoiceCmd}"`
+                : listening
+                  ? "Mic active — speak your command now (auto-sends when done)"
+                  : wakeCapturing
+                    ? 'Heard "Hello Genie" — listening for your full command...'
+                    : 'Hands-free ready — say "Hello Genie" followed by your command'}
+          </span>
+          {voiceError && (
+            <button
+              type="button"
+              onClick={() => setVoiceError(null)}
+              className="underline font-bold cursor-pointer"
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
 
       <form
         onSubmit={handleSubmit}
