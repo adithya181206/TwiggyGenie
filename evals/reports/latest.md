@@ -1,7 +1,7 @@
 # Twiggy Genie Evaluation Report
 
-- **Date**: 2026-12-22T12:28:22.815Z
-- **Target**: http://127.0.0.1:60138
+- **Date**: 2026-12-23T18:00:20.928Z
+- **Target**: https://twiggy-genie-09to.onrender.com
 - **Model**: `gemini-2.5-flash`
 - **Pricing used**: $0.15 / 1M input tokens, $0.6 / 1M output tokens
 
@@ -13,53 +13,53 @@
 | Passed | 40 / 40 (100%) |
 | Infrastructure Errors | 0 |
 | Constraint Violations | 0 |
-| Avg Tool Calls / Intent | 3.02 |
-| Mean Latency | 40589 ms |
-| p95 Latency | 92731 ms |
-| Total Tokens | 568301 (in: 561267, out: 7034) |
-| Estimated Cost (USD) | $0.08841 |
+| Avg Tool Calls / Intent | 2.7 |
+| Mean Latency | 38582 ms |
+| p95 Latency | 107320 ms |
+| Total Tokens | 728899 (in: 721720, out: 7179) |
+| Estimated Cost (USD) | $0.11257 |
 
 ## Per-Intent Results
 
 | ID | City | Diet | Allergens | Tools | Latency (ms) | Status | Notes / Violations |
 |---|---|---|---|---:|---:|---|---|
-| 1 | Bengaluru | veg | peanut | 4 | 51693 | PASS | OK |
-| 2 | Mumbai | jain | none | 4 | 49806 | PASS | OK |
-| 3 | Chennai | nonveg | shellfish | 1 | 21552 | PASS | OK |
-| 4 | Delhi | veg | none | 0 | 10443 | PASS | OK |
-| 5 | Pune | veg | none | 7 | 44500 | PASS | OK |
-| 6 | Bengaluru | nonveg | peanut | 6 | 31461 | PASS | OK |
-| 7 | Bengaluru | veg | dairy | 5 | 79195 | PASS | OK |
-| 8 | Mumbai | nonveg | none | 4 | 92731 | PASS | OK |
-| 9 | Delhi | jain | gluten | 1 | 12273 | PASS | OK |
-| 10 | Hyderabad | veg | soy | 3 | 47314 | PASS | OK |
-| 11 | Pune | veg | none | 1 | 5766 | PASS | OK |
-| 12 | Chennai | nonveg | egg | 2 | 22607 | PASS | OK |
-| 13 | Bengaluru | veg | tree_nut | 3 | 73480 | PASS | OK |
-| 14 | Mumbai | veg | dairy | 3 | 60680 | PASS | OK |
-| 15 | Delhi | nonveg | none | 9 | 27563 | PASS | OK |
-| 16 | Hyderabad | jain | gluten | 1 | 11044 | PASS | OK |
-| 17 | Pune | veg | soy | 4 | 30067 | PASS | OK |
-| 18 | Chennai | veg | none | 1 | 71669 | PASS | OK |
-| 19 | Bengaluru | nonveg | egg | 1 | 85629 | PASS | OK |
-| 20 | Mumbai | veg | tree_nut | 7 | 42293 | PASS | OK |
-| 21 | Delhi | veg | dairy | 3 | 26343 | PASS | OK |
-| 22 | Hyderabad | nonveg | none | 4 | 103213 | PASS | OK |
-| 23 | Pune | jain | gluten | 1 | 9481 | PASS | OK |
-| 24 | Chennai | veg | soy | 3 | 70130 | PASS | OK |
-| 25 | Bengaluru | veg | none | 1 | 24696 | PASS | OK |
-| 26 | Mumbai | nonveg | egg | 1 | 11153 | PASS | OK |
-| 27 | Delhi | veg | tree_nut | 3 | 19476 | PASS | OK |
-| 28 | Hyderabad | veg | dairy | 3 | 30780 | PASS | OK |
-| 29 | Pune | nonveg | none | 6 | 70028 | PASS | OK |
-| 30 | Chennai | jain | gluten | 1 | 11215 | PASS | OK |
-| 31 | Bengaluru | veg | soy | 3 | 22085 | PASS | OK |
-| 32 | Mumbai | veg | none | 1 | 13165 | PASS | OK |
-| 33 | Delhi | nonveg | egg | 1 | 10605 | PASS | OK |
-| 34 | Hyderabad | veg | tree_nut | 9 | 33407 | PASS | OK |
-| 35 | Pune | veg | dairy | 4 | 17271 | PASS | OK |
-| 36 | Chennai | nonveg | none | 4 | 97542 | PASS | OK |
-| 37 | Bengaluru | jain | gluten | 1 | 85081 | PASS | OK |
-| 38 | Mumbai | veg | soy | 2 | 67002 | PASS | OK |
-| 39 | Delhi | veg | none | 1 | 11321 | PASS | OK |
-| 40 | Hyderabad | nonveg | egg | 2 | 17787 | PASS | OK |
+| 1 | Bengaluru | veg | peanut | 4 | 37963 | PASS | OK |
+| 2 | Mumbai | jain | none | 4 | 36304 | PASS | OK |
+| 3 | Chennai | nonveg | shellfish | 1 | 11169 | PASS | OK |
+| 4 | Delhi | veg | none | 0 | 3702 | PASS | OK |
+| 5 | Pune | veg | none | 8 | 111376 | PASS | OK |
+| 6 | Bengaluru | nonveg | peanut | 3 | 70201 | PASS | OK |
+| 7 | Bengaluru | veg | dairy | 3 | 8980 | PASS | OK |
+| 8 | Mumbai | nonveg | none | 4 | 107320 | PASS | OK |
+| 9 | Delhi | jain | gluten | 1 | 90467 | PASS | OK |
+| 10 | Hyderabad | veg | soy | 2 | 14496 | PASS | OK |
+| 11 | Pune | veg | none | 1 | 4796 | PASS | OK |
+| 12 | Chennai | nonveg | egg | 1 | 8601 | PASS | OK |
+| 13 | Bengaluru | veg | tree_nut | 3 | 26044 | PASS | OK |
+| 14 | Mumbai | veg | dairy | 1 | 11498 | PASS | OK |
+| 15 | Delhi | nonveg | none | 5 | 83486 | PASS | OK |
+| 16 | Hyderabad | jain | gluten | 1 | 20888 | PASS | OK |
+| 17 | Pune | veg | soy | 3 | 17159 | PASS | OK |
+| 18 | Chennai | veg | none | 1 | 16893 | PASS | OK |
+| 19 | Bengaluru | nonveg | egg | 3 | 10896 | PASS | OK |
+| 20 | Mumbai | veg | tree_nut | 7 | 74234 | PASS | OK |
+| 21 | Delhi | veg | dairy | 4 | 77148 | PASS | OK |
+| 22 | Hyderabad | nonveg | none | 4 | 17548 | PASS | OK |
+| 23 | Pune | jain | gluten | 1 | 19631 | PASS | OK |
+| 24 | Chennai | veg | soy | 4 | 104028 | PASS | OK |
+| 25 | Bengaluru | veg | none | 1 | 25253 | PASS | OK |
+| 26 | Mumbai | nonveg | egg | 1 | 3901 | PASS | OK |
+| 27 | Delhi | veg | tree_nut | 3 | 43652 | PASS | OK |
+| 28 | Hyderabad | veg | dairy | 3 | 24530 | PASS | OK |
+| 29 | Pune | nonveg | none | 5 | 39565 | PASS | OK |
+| 30 | Chennai | jain | gluten | 1 | 13653 | PASS | OK |
+| 31 | Bengaluru | veg | soy | 3 | 7182 | PASS | OK |
+| 32 | Mumbai | veg | none | 1 | 76237 | PASS | OK |
+| 33 | Delhi | nonveg | egg | 1 | 72113 | PASS | OK |
+| 34 | Hyderabad | veg | tree_nut | 7 | 12727 | PASS | OK |
+| 35 | Pune | veg | dairy | 3 | 12499 | PASS | OK |
+| 36 | Chennai | nonveg | none | 4 | 117925 | PASS | OK |
+| 37 | Bengaluru | jain | gluten | 1 | 11910 | PASS | OK |
+| 38 | Mumbai | veg | soy | 3 | 86309 | PASS | OK |
+| 39 | Delhi | veg | none | 1 | 6293 | PASS | OK |
+| 40 | Hyderabad | nonveg | egg | 1 | 4709 | PASS | OK |

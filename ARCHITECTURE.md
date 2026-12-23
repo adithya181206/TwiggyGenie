@@ -18,14 +18,15 @@ flowchart LR
 ```
 
 ## Data Model
-Defined in [prisma/schema.prisma](prisma/schema.prisma) and applied via [0001_init](prisma/migrations/0001_init/migration.sql), [0002_group_orders](prisma/migrations/0002_group_orders/migration.sql), and [0003_dineout](prisma/migrations/0003_dineout/migration.sql):
-- `users`, `profiles`, `addresses`: User accounts (`bcryptjs` hashed passwords), diet (`veg|jain|eggetarian|nonveg`), normalized allergen list, soft default budget, and city/lat/lng addresses.
+Defined in [prisma/schema.prisma](prisma/schema.prisma) and applied via migrations [0001_init](prisma/migrations/0001_init/migration.sql) through [0005_smart_circle_billing_and_multicart](prisma/migrations/0005_smart_circle_billing_and_multicart/migration.sql):
+- `users`, `profiles`, `addresses`: User accounts (`bcryptjs` hashed passwords), diet (`veg|jain|eggetarian|nonveg`), normalized allergen list, soft default budget, and multiple saved city/lat/lng delivery addresses.
 - `restaurants`, `dishes`: Seeded catalog preserving `R001`–`R120` and `D0001`–`D3000`, plus `allergens_known` boolean for missing/malformed data handling.
 - `carts`, `cart_items`: One active restaurant per cart, optimistic `version` counter, and monotonically tightening session constraints (`session_diet`, `session_allergens`, `session_max_total`).
+- `multi_cart_items`: Optional multi-restaurant web checkout basket grouped by restaurant while keeping the core single-restaurant MCP cart and `RESTAURANT_CONFLICT` guardrail intact.
 - `confirmations`: Single-use UUID tied to `(user_id, cart_id, cart_version)` with `expires_at`, `used_at`, `needs_extra_approval`, `reasons`, `source` (`mcp|genie`), and `user_approved_after_preview`.
 - `orders`, `order_items`, `order_events`: Immutable snapshots and full status transition history (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED` or `CANCELLED`).
-- `group_sessions`, `group_participants`, `group_items`: Swiggy Smart Circle share-link group ordering storing every participant's diet and allergens so all items satisfy the strictest group diet and allergen union, with per-member bill split and owner-only final confirmation.
-- `dineout_bookings`: Twiggy Dineout table reservations (`DIN-...`), deterministic venue offers, time slots, and auto-attached dietary/allergy notes.
+- `group_sessions`, `group_participants`, `group_items`: Swiggy Smart Circle share-link & QR group ordering storing every participant's diet and allergens so all items satisfy the strictest group diet and allergen union, with restaurant selection, per-member bill split, and `HOST_PAYS` or `SPLIT_INDIVIDUAL` checkout.
+- `dineout_bookings`: Twiggy Dineout table reservations (`DIN-...`), deterministic venue offers, time slots, table food pre-ordering (`preorder_items`, `preorder_total`), and auto-attached dietary/allergy notes.
 
 Every cart, confirmation, and order query filters by `user_id` extracted from the verified JWT token; accessing another user's resource returns `404 NOT_FOUND`.
 
@@ -73,4 +74,4 @@ $$\text{ETA} = \max_{i \in \text{items}}(\text{prep\_minutes}_i) + \max\left(4,\
    - *Failure*: Initial full run hit 4 `429` rate-limit `INFRA_ERR`s (exponential backoff capped before Gemini's 20–45s minute window) and 3 false-negatives (`15`, `20`, `29`) where the target city had zero matching items in the dataset (e.g., Delhi/Pune have 0 biryani dishes; Mumbai has 0 tree-nut-free desserts ≤ ₹150).
 3. **Order-Intent Ambiguity (`"get me a light jain lunch"`) & Dessert Tagging (40-Intent Eval)**:
    - *Failure*: Case `2` (`"get me a light jain lunch"`) stopped after listing dishes instead of building a cart + previewing, and Indian dessert names like `ladoo`/`rasgulla`/`mysore pak` were missing from `deriveDishTags`.
-   - *Fix*: Clarified Rule 6 in [src/agent/genieAgent.ts](src/agent/genieAgent.ts) to treat `"get me ..."` as an ordering flow, expanded `deriveDishTags` in [src/safety/injection.ts](src/safety/injection.ts), and added transient `P1001` HTTP retries in [evals/run.ts](evals/run.ts). Final 40-intent rerun achieved **40 / 40 passing (100%) with 0 constraint violations and 0 infrastructure errors**.
+   - *Fix*: Clarified Rule 6 in [src/agent/genieAgent.ts](src/agent/genieAgent.ts) to treat `"get me ..."` as an ordering flow, expanded `deriveDishTags` in [src/safety/injection.ts](src/safety/injection.ts), and added transient `P1001` HTTP retries in [evals/run.ts](evals/run.ts). Both local and live Render 40-intent reruns (`https://twiggy-genie-09to.onrender.com`, `2026-12-23T18:00:20.928Z`) achieved **40 / 40 passing (100%) with 0 constraint violations and 0 infrastructure errors**.
