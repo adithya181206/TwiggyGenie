@@ -12,8 +12,10 @@ import {
   addGroupItem,
   createGroupSession,
   joinGroupSession,
+  listGroupRestaurants,
   payParticipantShare,
   placeGroupOrderAsOwner,
+  setGroupRestaurant,
   updateGroupBillingMode,
 } from "../src/domain/groups.js";
 
@@ -101,6 +103,15 @@ describe.skipIf(!hasDb)("Phase 8 bonuses: group ordering, usuals, and time-of-da
       billing_mode: "HOST_PAYS",
     });
     expect(group.billing_mode).toBe("HOST_PAYS");
+
+    // Browse city restaurants and pick a favourite restaurant for the Smart Circle
+    const restList = await listGroupRestaurants(group.share_code);
+    expect(restList.restaurants.length).toBeGreaterThan(0);
+    const chosenRest = restList.restaurants.find((r) => r.id === "R001") ?? restList.restaurants[0];
+    const withRest = await setGroupRestaurant(group.share_code, {
+      restaurant_id: chosenRest.id,
+    });
+    expect(withRest.restaurant?.id).toBe(chosenRest.id);
 
     const switched = await updateGroupBillingMode(ownerId, group.share_code, {
       billing_mode: "SPLIT_INDIVIDUAL",

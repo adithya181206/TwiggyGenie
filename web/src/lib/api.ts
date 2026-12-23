@@ -287,12 +287,54 @@ export const api = {
   createGroup(
     token: string,
     title: string,
-    billingMode: "HOST_PAYS" | "SPLIT_INDIVIDUAL" = "HOST_PAYS"
+    billingMode: "HOST_PAYS" | "SPLIT_INDIVIDUAL" = "HOST_PAYS",
+    restaurantId?: string
   ) {
     return apiFetch<Record<string, unknown>>("/api/groups", token, {
       method: "POST",
-      body: JSON.stringify({ title, billing_mode: billingMode }),
+      body: JSON.stringify({
+        title,
+        billing_mode: billingMode,
+        ...(restaurantId ? { restaurant_id: restaurantId } : {}),
+      }),
     });
+  },
+
+  listGroupRestaurants(shareCode: string, query?: string) {
+    const q = query ? `?query=${encodeURIComponent(query)}` : "";
+    return apiFetch<{
+      city: string;
+      effective_diet: string;
+      blocked_allergens: string[];
+      restaurants: Array<{
+        id: string;
+        name: string;
+        city: string;
+        cuisine: string;
+        rating: number;
+        price_band: number;
+        open_hours: string;
+        safe_dishes_count: number;
+      }>;
+    }>(`/api/groups/${encodeURIComponent(shareCode)}/restaurants${q}`, null);
+  },
+
+  setGroupRestaurant(
+    shareCode: string,
+    restaurantId: string | null,
+    clearItems = false
+  ) {
+    return apiFetch<Record<string, unknown>>(
+      `/api/groups/${encodeURIComponent(shareCode)}/restaurant`,
+      null,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          restaurant_id: restaurantId,
+          clear_items: clearItems,
+        }),
+      }
+    );
   },
 
   updateGroupBillingMode(
@@ -353,8 +395,11 @@ export const api = {
     );
   },
 
-  searchGroupDishes(shareCode: string, query?: string) {
-    const q = query ? `?query=${encodeURIComponent(query)}` : "";
+  searchGroupDishes(shareCode: string, query?: string, restaurantId?: string) {
+    const sp = new URLSearchParams();
+    if (query) sp.set("query", query);
+    if (restaurantId) sp.set("restaurant_id", restaurantId);
+    const qs = sp.toString();
     return apiFetch<{
       effective_diet: string;
       blocked_allergens: string[];
@@ -369,7 +414,7 @@ export const api = {
         allergens: string[];
         price: number;
       }>;
-    }>(`/api/groups/${encodeURIComponent(shareCode)}/dishes${q}`, null);
+    }>(`/api/groups/${encodeURIComponent(shareCode)}/dishes${qs ? `?${qs}` : ""}`, null);
   },
 
   addGroupItem(

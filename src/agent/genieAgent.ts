@@ -115,6 +115,10 @@ const GENIE_APP_TOOLS: LlmToolDefinition[] = [
           enum: ["SPLIT_INDIVIDUAL", "HOST_PAYS"],
           description: "Whether members pay individually or host pays the full bill",
         },
+        restaurant_id: {
+          type: "string",
+          description: "Optional restaurant ID (e.g. R001) to pre-select for the Smart Circle",
+        },
       },
     },
   },

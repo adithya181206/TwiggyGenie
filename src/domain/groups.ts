@@ -22,6 +22,12 @@ const GROUP_TX_OPTIONS = { maxWait: 15000, timeout: 30000 };
 const CreateGroupSchema = z.object({
   title: z.string().trim().min(1).max(80).default("Group Food Order"),
   billing_mode: z.enum(["HOST_PAYS", "SPLIT_INDIVIDUAL"]).default("HOST_PAYS"),
+  restaurant_id: z.string().trim().min(1).optional(),
+});
+
+const SetGroupRestaurantSchema = z.object({
+  restaurant_id: z.string().trim().min(1).nullable(),
+  clear_items: z.boolean().optional(),
 });
 
 const UpdateBillingModeSchema = z.object({
@@ -65,12 +71,33 @@ export async function createGroupSession(userId: string, rawInput: unknown) {
   const prisma = getPrisma();
   const shareCode = crypto.randomBytes(4).toString("hex").toUpperCase();
 
+  let selectedRestId: string | null = null;
+  if (input.restaurant_id) {
+    const rest = await prisma.restaurant.findUnique({
+      where: { id: input.restaurant_id },
+    });
+    if (!rest) {
+      throw new DomainError(
+        "NOT_FOUND",
+        `Restaurant ${input.restaurant_id} not found.`
+      );
+    }
+    if (!isRestaurantOpenNow(rest)) {
+      throw new DomainError(
+        "RESTAURANT_CLOSED",
+        `${sanitizeName(rest.name)} is currently closed.`
+      );
+    }
+    selectedRestId = rest.id;
+  }
+
   const group = await prisma.$transaction(async (tx) => {
     const g = await tx.groupSession.create({
       data: {
         shareCode,
         title: input.title,
         ownerUserId: userId,
+        restaurantId: selectedRestId,
         billingMode: input.billing_mode,
         status: "OPEN",
       },
@@ -493,13 +520,135 @@ export async function joinGroupSession(shareCode: string, rawInput: unknown) {
   return { participant_id: participant.id, group: state };
 }
 
-export async function searchGroupDishes(
+export async function listGroupRestaurants(
   shareCode: string,
   query?: string
 ) {
   const state = await getGroupByShareCode(shareCode);
   const prisma = getPrisma();
-  const targetRestId = state.restaurant?.id;
+  const restaurants = await prisma.restaurant.findMany({
+    where: { city: state.city, isOpen: true },
+    include: { dishes: true },
+    orderBy: [{ rating: "desc" }, { name: "asc" }],
+  });
+
+  const q = query?.trim().toLowerCase() ?? "";
+  const matched = restaurants
+    .filter((r) => isRestaurantOpenNow(r))
+    .map((r) => {
+      const safeDishesCount = r.dishes.filter(
+        (d) =>
+          checkDishSafety(d, state.effective_diet, state.blocked_allergens)
+            .safe
+      ).length;
+      return {
+        id: r.id,
+        name: sanitizeName(r.name),
+        city: r.city,
+        cuisine: r.cuisine,
+        rating: r.rating,
+        price_band: r.priceBand,
+        open_hours: r.openHours,
+        safe_dishes_count: safeDishesCount,
+        matchesQuery:
+          !q ||
+          r.name.toLowerCase().includes(q) ||
+          r.cuisine.toLowerCase().includes(q) ||
+          r.dishes.some((d) => d.name.toLowerCase().includes(q)),
+      };
+    })
+    .filter((r) => r.matchesQuery && r.safe_dishes_count > 0)
+    .map(({ matchesQuery: _m, ...rest }) => rest);
+
+  return {
+    city: state.city,
+    effective_diet: state.effective_diet,
+    blocked_allergens: state.blocked_allergens,
+    restaurants: matched,
+  };
+}
+
+export async function setGroupRestaurant(
+  shareCode: string,
+  rawInput: unknown
+) {
+  const input = SetGroupRestaurantSchema.parse(rawInput);
+  const prisma = getPrisma();
+
+  await prisma.$transaction(async (tx) => {
+    const group = await tx.groupSession.findUnique({
+      where: { shareCode: shareCode.toUpperCase() },
+      include: { items: true },
+    });
+    if (!group) throw new DomainError("NOT_FOUND", "Group session not found.");
+    if (group.status !== "OPEN") {
+      throw new DomainError("CONFLICT", "This Smart Circle is already placed.");
+    }
+
+    if (input.restaurant_id === null) {
+      if (group.items.length > 0 && !input.clear_items) {
+        throw new DomainError(
+          "RESTAURANT_CONFLICT",
+          "Clear existing cart items before switching restaurants."
+        );
+      }
+      if (group.items.length > 0 && input.clear_items) {
+        await tx.groupItem.deleteMany({ where: { groupId: group.id } });
+      }
+      await tx.groupSession.update({
+        where: { id: group.id },
+        data: { restaurantId: null },
+      });
+      return;
+    }
+
+    const rest = await tx.restaurant.findUnique({
+      where: { id: input.restaurant_id },
+    });
+    if (!rest) {
+      throw new DomainError(
+        "NOT_FOUND",
+        `Restaurant ${input.restaurant_id} not found.`
+      );
+    }
+    if (!isRestaurantOpenNow(rest)) {
+      throw new DomainError(
+        "RESTAURANT_CLOSED",
+        `${sanitizeName(rest.name)} is currently closed.`
+      );
+    }
+
+    if (
+      group.restaurantId &&
+      group.restaurantId !== rest.id &&
+      group.items.length > 0
+    ) {
+      if (!input.clear_items) {
+        throw new DomainError(
+          "RESTAURANT_CONFLICT",
+          "Switching restaurants will clear current items in the Smart Circle cart."
+        );
+      }
+      await tx.groupItem.deleteMany({ where: { groupId: group.id } });
+    }
+
+    await tx.groupSession.update({
+      where: { id: group.id },
+      data: { restaurantId: rest.id },
+    });
+  }, GROUP_TX_OPTIONS);
+
+  return getGroupByShareCode(shareCode);
+}
+
+export async function searchGroupDishes(
+  shareCode: string,
+  query?: string,
+  restaurantId?: string
+) {
+  const state = await getGroupByShareCode(shareCode);
+  const prisma = getPrisma();
+  const targetRestId = state.restaurant?.id ?? restaurantId;
 
   const dishes = await prisma.dish.findMany({
     where: targetRestId
@@ -507,7 +656,7 @@ export async function searchGroupDishes(
       : { restaurant: { city: state.city, isOpen: true } },
     include: { restaurant: true },
     orderBy: { rating: "desc" },
-    take: targetRestId ? 50 : 120,
+    take: targetRestId ? 80 : 600,
   });
 
   const q = query?.trim().toLowerCase() ?? "";
@@ -528,7 +677,7 @@ export async function searchGroupDishes(
         state.blocked_allergens
       ).safe;
     })
-    .slice(0, 20)
+    .slice(0, targetRestId ? 50 : 25)
     .map((d) => ({
       id: d.id,
       name: sanitizeName(d.name),

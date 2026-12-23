@@ -4,10 +4,12 @@ import {
   createGroupSession,
   getGroupByShareCode,
   joinGroupSession,
+  listGroupRestaurants,
   listUserGroupSessions,
   payParticipantShare,
   placeGroupOrderAsOwner,
   searchGroupDishes,
+  setGroupRestaurant,
   updateGroupBillingMode,
 } from "../../domain/groups.js";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/auth.js";
@@ -53,10 +55,40 @@ groupsRouter.post("/:shareCode/join", async (req, res, next) => {
   }
 });
 
+groupsRouter.get("/:shareCode/restaurants", async (req, res, next) => {
+  try {
+    const q = typeof req.query.query === "string" ? req.query.query : undefined;
+    const result = await listGroupRestaurants(String(req.params.shareCode), q);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+groupsRouter.put("/:shareCode/restaurant", async (req, res, next) => {
+  try {
+    const group = await setGroupRestaurant(
+      String(req.params.shareCode),
+      req.body
+    );
+    res.json(group);
+  } catch (err) {
+    next(err);
+  }
+});
+
 groupsRouter.get("/:shareCode/dishes", async (req, res, next) => {
   try {
     const q = typeof req.query.query === "string" ? req.query.query : undefined;
-    const result = await searchGroupDishes(String(req.params.shareCode), q);
+    const restaurantId =
+      typeof req.query.restaurant_id === "string"
+        ? req.query.restaurant_id
+        : undefined;
+    const result = await searchGroupDishes(
+      String(req.params.shareCode),
+      q,
+      restaurantId
+    );
     res.json(result);
   } catch (err) {
     next(err);

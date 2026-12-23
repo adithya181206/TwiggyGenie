@@ -11,6 +11,8 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Star,
+  Store,
   Users,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api.ts";
@@ -87,6 +89,21 @@ export function GroupOrderView({
   const [createBillingMode, setCreateBillingMode] = useState<
     "HOST_PAYS" | "SPLIT_INDIVIDUAL"
   >("SPLIT_INDIVIDUAL");
+  const [createRestaurantId, setCreateRestaurantId] = useState("");
+  const [cityRestaurants, setCityRestaurants] = useState<
+    Array<{ id: string; name: string; cuisine: string; rating: number }>
+  >([]);
+  const [groupRestaurants, setGroupRestaurants] = useState<
+    Array<{
+      id: string;
+      name: string;
+      cuisine: string;
+      rating: number;
+      safe_dishes_count: number;
+    }>
+  >([]);
+  const [restQuery, setRestQuery] = useState("");
+  const [pickingRestaurant, setPickingRestaurant] = useState(false);
   const [shareInput, setShareInput] = useState(initialShareCode || "");
   const [group, setGroup] = useState<GroupState | null>(null);
   const [myGroups, setMyGroups] = useState<Array<Record<string, unknown>>>([]);
@@ -125,8 +142,17 @@ export function GroupOrderView({
       } else {
         setParticipantId(null);
       }
-      const dRes = await api.searchGroupDishes(g.share_code, dishQuery);
+      const [dRes, rRes] = await Promise.all([
+        api.searchGroupDishes(g.share_code, dishQuery),
+        api.listGroupRestaurants(g.share_code, restQuery),
+      ]);
       setDishes(dRes.dishes);
+      setGroupRestaurants(rRes.restaurants);
+      if (!g.restaurant) {
+        setPickingRestaurant(true);
+      } else if (!quiet) {
+        setPickingRestaurant(false);
+      }
     } catch (err) {
       if (!quiet) {
         setError(
@@ -145,6 +171,19 @@ export function GroupOrderView({
       void api
         .listGroups(token)
         .then((r) => setMyGroups(r.groups))
+        .catch(() => {});
+      void api
+        .searchRestaurants(token, { open_only: true, limit: 25 })
+        .then((r) =>
+          setCityRestaurants(
+            r.restaurants.map((x) => ({
+              id: x.id,
+              name: x.name,
+              cuisine: x.cuisine,
+              rating: x.rating,
+            }))
+          )
+        )
         .catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -169,12 +208,18 @@ export function GroupOrderView({
       const g = (await api.createGroup(
         token,
         title,
-        createBillingMode
+        createBillingMode,
+        createRestaurantId || undefined
       )) as unknown as GroupState;
       setGroup(g);
       setParticipantId(g.participants[0]?.id ?? null);
-      const dRes = await api.searchGroupDishes(g.share_code);
+      const [dRes, rRes] = await Promise.all([
+        api.searchGroupDishes(g.share_code),
+        api.listGroupRestaurants(g.share_code),
+      ]);
       setDishes(dRes.dishes);
+      setGroupRestaurants(rRes.restaurants);
+      setPickingRestaurant(!g.restaurant);
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not create Smart Circle."
@@ -230,6 +275,44 @@ export function GroupOrderView({
       setDishes(dRes.dishes);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Cannot update dish.");
+    }
+  };
+
+  const handleSelectRestaurant = async (restId: string | null) => {
+    if (!group) return;
+    setError(null);
+    try {
+      const updated = (await api.setGroupRestaurant(
+        group.share_code,
+        restId,
+        false
+      )) as unknown as GroupState;
+      setGroup(updated);
+      setPickingRestaurant(!updated.restaurant);
+      const dRes = await api.searchGroupDishes(group.share_code, dishQuery);
+      setDishes(dRes.dishes);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "RESTAURANT_CONFLICT") {
+        if (
+          window.confirm(
+            "Your Smart Circle cart already has dishes from the current restaurant. Switch restaurant and clear current items?"
+          )
+        ) {
+          const forced = (await api.setGroupRestaurant(
+            group.share_code,
+            restId,
+            true
+          )) as unknown as GroupState;
+          setGroup(forced);
+          setPickingRestaurant(!forced.restaurant);
+          const dRes = await api.searchGroupDishes(group.share_code, dishQuery);
+          setDishes(dRes.dishes);
+        }
+      } else {
+        setError(
+          err instanceof ApiError ? err.message : "Could not select restaurant."
+        );
+      }
     }
   };
 
@@ -305,6 +388,25 @@ export function GroupOrderView({
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 placeholder="Team Smart Circle"
               />
+              {cityRestaurants.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Favourite Restaurant (optional — or pick inside Circle)
+                  </label>
+                  <select
+                    value={createRestaurantId}
+                    onChange={(e) => setCreateRestaurantId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
+                  >
+                    <option value="">Choose later inside Smart Circle</option>
+                    {cityRestaurants.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({r.cuisine} · ★ {r.rating})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <p className="text-[11px] font-semibold text-slate-600 mb-1.5">
                   Payment Mode
@@ -664,11 +766,117 @@ export function GroupOrderView({
             </form>
           )}
 
+          {group.status === "OPEN" && (
+            <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Store className="w-4 h-4 text-orange-500" />
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">
+                      {group.restaurant
+                        ? `Selected Restaurant: ${group.restaurant.name}`
+                        : "Add Your Favourite Restaurant to Order Together"}
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      {group.restaurant
+                        ? `${group.restaurant.cuisine} · ${group.restaurant.city} — Everyone adds safe dishes from this kitchen.`
+                        : `Pick any open restaurant in ${group.city} below so the whole Circle can browse and order together.`}
+                    </p>
+                  </div>
+                </div>
+                {group.restaurant && (
+                  <button
+                    type="button"
+                    onClick={() => setPickingRestaurant((v) => !v)}
+                    className="px-3 py-1.5 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-bold cursor-pointer"
+                  >
+                    {pickingRestaurant ? "Hide Restaurants" : "Change Restaurant"}
+                  </button>
+                )}
+              </div>
+
+              {(pickingRestaurant || !group.restaurant) && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={restQuery}
+                        onChange={(e) => setRestQuery(e.target.value)}
+                        placeholder={`Search favourite restaurant or cuisine in ${group.city}...`}
+                        className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void api
+                          .listGroupRestaurants(group.share_code, restQuery)
+                          .then((r) => setGroupRestaurants(r.restaurants))
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Find
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1">
+                    {groupRestaurants
+                      .filter((r) =>
+                        restQuery.trim()
+                          ? r.name
+                              .toLowerCase()
+                              .includes(restQuery.trim().toLowerCase()) ||
+                            r.cuisine
+                              .toLowerCase()
+                              .includes(restQuery.trim().toLowerCase())
+                          : true
+                      )
+                      .map((r) => {
+                        const isSelected = group.restaurant?.id === r.id;
+                        return (
+                          <div
+                            key={r.id}
+                            className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 text-xs ${
+                              isSelected
+                                ? "border-orange-400 bg-orange-50/70"
+                                : "border-slate-200 bg-white"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-900 truncate">
+                                {r.name}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {r.cuisine} · ★ {r.rating} ·{" "}
+                                {r.safe_dishes_count} safe
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isSelected}
+                              onClick={() => void handleSelectRestaurant(r.id)}
+                              className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:bg-emerald-100 disabled:text-emerald-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                            >
+                              {isSelected ? "Selected ✓" : "Select"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {participantId && group.status === "OPEN" && (
               <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3">
                 <h4 className="text-sm font-bold text-slate-900">
-                  Safe Dishes for Everyone in Circle
+                  {group.restaurant
+                    ? `Safe Menu · ${group.restaurant.name}`
+                    : "Safe Dishes for Everyone in Circle"}
                 </h4>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
