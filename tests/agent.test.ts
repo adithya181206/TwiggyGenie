@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getLlmConfig } from "../src/agent/llmAdapter.js";
+import { ChatRequestSchema } from "../src/api/routes/agent.js";
 import {
   detectTextScriptOrLanguage,
   resolveMessageLanguage,
@@ -47,5 +48,21 @@ describe("LLM Adapter configuration", () => {
     const explicit = resolveMessageLanguage("display nearby restaurants", "Telugu", false);
     expect(explicit.language).toBe("Telugu");
     expect(explicit.speechLocale).toBe("te-IN");
+  });
+
+  it("handles long conversations (>30 history messages) without Zod validation errors", () => {
+    const longHistory = Array.from({ length: 60 }, (_, idx) => ({
+      role: idx % 2 === 0 ? ("user" as const) : ("assistant" as const),
+      content: `Turn ${idx} message `.repeat(500),
+    }));
+    const parsed = ChatRequestSchema.safeParse({
+      message: "Show nearby restaurants",
+      history: longHistory,
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.history.length).toBeLessThanOrEqual(24);
+      expect(parsed.data.history[0].content.length).toBeLessThanOrEqual(8000);
+    }
   });
 });

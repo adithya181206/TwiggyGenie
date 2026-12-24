@@ -8,17 +8,21 @@ export const agentRouter = Router();
 
 agentRouter.use(requireAuth);
 
-const ChatRequestSchema = z.object({
-  message: z.string().trim().min(1).max(2000),
+export const ChatRequestSchema = z.object({
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .transform((s) => s.slice(0, 2000)),
   history: z
     .array(
       z.object({
         role: z.enum(["user", "assistant"]),
-        content: z.string().max(8000),
+        content: z.string().transform((s) => s.slice(0, 8000)),
       })
     )
-    .max(30)
-    .default([]),
+    .default([])
+    .transform((arr) => arr.slice(-24)),
   extraApprovalConfirmed: z.boolean().optional(),
   hinglishMode: z.boolean().optional(),
   preferredLanguage: z.string().trim().max(40).optional(),

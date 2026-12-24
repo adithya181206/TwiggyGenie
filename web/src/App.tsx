@@ -245,10 +245,15 @@ export default function App() {
     const assistantMsgId = `asst-${Date.now()}`;
 
     const historyPayload = messages
-      .filter((m) => m.role === "user" || m.role === "assistant")
+      .filter(
+        (m) =>
+          (m.role === "user" || m.role === "assistant") &&
+          m.content.trim().length > 0
+      )
+      .slice(-20)
       .map((m) => ({
         role: m.role as "user" | "assistant",
-        content: m.content,
+        content: m.content.slice(0, 8000),
       }));
 
     setMessages((prev) => [
