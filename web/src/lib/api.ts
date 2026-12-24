@@ -499,6 +499,17 @@ export const api = {
       { method: "POST", body: JSON.stringify({ items }) }
     );
   },
+
+  transcribeVoice(
+    token: string,
+    body: { audioBase64: string; mimeType: string; languageHint?: string }
+  ) {
+    return apiFetch<{ transcript: string; detectedLanguage: string }>(
+      "/api/agent/transcribe",
+      token,
+      { method: "POST", body: JSON.stringify(body) }
+    );
+  },
 };
 
 export interface ChatStreamCallbacks {
@@ -511,6 +522,7 @@ export interface ChatStreamCallbacks {
   onDone?: (result: {
     reply: string;
     toolTrace: ToolTraceEntry[];
+    detectedLanguage?: string;
     cart: CartView;
     preview: OrderPreview | null;
     order: OrderView | null;

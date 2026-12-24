@@ -659,3 +659,88 @@ export async function runLlmCompletion(params: {
   }
   return callOpenAi(config, params.messages, params.tools, params.onTextDelta);
 }
+
+export async function transcribeAudioWithGemini(params: {
+  audioBase64: string;
+  mimeType: string;
+  languageHint?: string;
+}): Promise<{ transcript: string; detectedLanguage: string }> {
+  const config = getLlmConfig();
+  if (config.provider !== "gemini") {
+    throw new Error("Voice audio transcription requires LLM_PROVIDER=gemini.");
+  }
+
+  const cleanMime = (params.mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
+  const safeMime =
+    cleanMime === "audio/x-wav"
+      ? "audio/wav"
+      : cleanMime === "audio/mp3"
+        ? "audio/mpeg"
+        : cleanMime || "audio/webm";
+
+  const hintNote =
+    params.languageHint && params.languageHint !== "auto"
+      ? `Expected language hint: ${params.languageHint} (user may code-switch).`
+      : "Auto-detect any language spoken (English, Telugu, Tenglish, Hindi, Hinglish, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Spanish, French, etc.).";
+
+  const prompt = `Listen to this food-ordering voice command carefully. ${hintNote}
+Return ONLY a valid JSON object with two string keys:
+- "detectedLanguage": one of ["English","Tenglish","Hindi / Hinglish","Telugu","Tamil","Kannada","Malayalam","Marathi","Bengali","Gujarati","Spanish","French"]
+- "transcript": exact words spoken by the user in their natural script/words (if pure speech, keep exact phrase so the food ordering assistant can act on it).`;
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    config.model
+  )}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+
+  const body = {
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { text: prompt },
+          { inlineData: { mimeType: safeMime, data: params.audioBase64 } },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: "application/json",
+      ...(config.model.includes("2.5")
+        ? { thinkingConfig: { thinkingBudget: 0 } }
+        : {}),
+    },
+  };
+
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    config.timeoutMs,
+    2
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Gemini voice error (${res.status}): ${errText.slice(0, 240)}`);
+  }
+
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const rawText = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? "")
+    .join("")
+    .trim();
+
+  const cleanedJson = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+  const parsed = JSON.parse(cleanedJson) as {
+    transcript?: string;
+    detectedLanguage?: string;
+  };
+  return {
+    transcript: String(parsed.transcript ?? "").trim(),
+    detectedLanguage: String(parsed.detectedLanguage ?? "English").trim(),
+  };
+}

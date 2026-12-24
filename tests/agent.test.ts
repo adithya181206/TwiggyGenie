@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { getLlmConfig } from "../src/agent/llmAdapter.js";
+import {
+  detectTextScriptOrLanguage,
+  resolveMessageLanguage,
+} from "../src/domain/language.js";
 
 describe("LLM Adapter configuration", () => {
   it("supports openai and gemini providers cleanly via environment variables", () => {
@@ -30,5 +34,18 @@ describe("LLM Adapter configuration", () => {
       if (prevKey === undefined) delete process.env.LLM_API_KEY;
       else process.env.LLM_API_KEY = prevKey;
     }
+  });
+
+  it("detects Telugu, Tenglish, Hindi, Hinglish, Tamil, and English reliably", () => {
+    expect(detectTextScriptOrLanguage("నాకు దగ్గరలో ఉన్న రెస్టారెంట్లు చూపించు").language).toBe("Telugu");
+    expect(detectTextScriptOrLanguage("daggarlo restaurants chupinchu naku biryani kavali").language).toBe("Tenglish");
+    expect(detectTextScriptOrLanguage("मुझे पास के रेस्तरां दिखाओ").language).toBe("Hindi / Hinglish");
+    expect(detectTextScriptOrLanguage("mujhe paas ke restaurants dikhao jaldi").language).toBe("Hindi / Hinglish");
+    expect(detectTextScriptOrLanguage("எனக்கு உணவு வேண்டும்").language).toBe("Tamil");
+    expect(detectTextScriptOrLanguage("display nearby restaurants").language).toBe("English");
+
+    const explicit = resolveMessageLanguage("display nearby restaurants", "Telugu", false);
+    expect(explicit.language).toBe("Telugu");
+    expect(explicit.speechLocale).toBe("te-IN");
   });
 });

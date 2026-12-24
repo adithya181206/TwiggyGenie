@@ -2,33 +2,81 @@ import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  Clock,
   Flame,
+  MapPin,
   Mic,
   MicOff,
   Plus,
   Send,
   Sparkles,
+  Star,
+  Store,
   Volume2,
   VolumeX,
   Wrench,
 } from "lucide-react";
+import { detectTextLanguageAndLocale } from "../lib/language.ts";
 import type {
   ChatMessageItem,
   DishSummary,
   OrderPreview,
   OrderView,
+  RestaurantSummary,
   ToolTraceEntry,
 } from "../types.ts";
 import { ConfirmationCard } from "./ConfirmationCard.tsx";
 
-function extractDishesFromTrace(trace: ToolTraceEntry[]): DishSummary[] {
+const GENERIC_BROWSE_QUERY_REGEX =
+  /^(?:nearby|near|restaurants?|hotels?|display|show|list|find|open|all|best|top|available|\s)+$/i;
+
+const USER_DISH_INTENT_REGEX =
+  /\b(menu|dish|dishes|eat|food|meal|order|biryani|pizza|burger|dessert|sweet|curry|dosa|idli|rice|noodles|pasta|spicy|jain|veg|nonveg|under\s*[₹rs]*\d+|thali|snacks?|breakfast|lunch|dinner)\b/i;
+
+function hasSpecificDishSearchArgs(args: Record<string, unknown> | undefined): boolean {
+  if (!args) return false;
+  if (
+    args.cuisine ||
+    args.max_price !== undefined ||
+    args.min_spice !== undefined ||
+    args.max_spice !== undefined ||
+    args.veg_type ||
+    args.jain
+  ) {
+    return true;
+  }
+  if (typeof args.query === "string" && args.query.trim().length > 0) {
+    return !GENERIC_BROWSE_QUERY_REGEX.test(args.query.trim());
+  }
+  return false;
+}
+
+function extractDishesFromTrace(
+  trace: ToolTraceEntry[],
+  userPrompt = ""
+): DishSummary[] {
   const seen = new Map<string, DishSummary>();
+  const hasMenuCall = trace.some((e) => !e.isError && e.name === "get_menu");
+  const userAskedForDishes = USER_DISH_INTENT_REGEX.test(userPrompt);
+
   for (const entry of trace) {
     if (entry.isError || !entry.result || typeof entry.result !== "object") {
       continue;
     }
     const r = entry.result as Record<string, unknown>;
-    if (Array.isArray(r.restaurants)) {
+    if (entry.name === "get_menu" && Array.isArray(r.dishes)) {
+      for (const d of (r.dishes as DishSummary[]).slice(0, 8)) {
+        if (d.safe !== false && !seen.has(d.id)) seen.set(d.id, d);
+      }
+      continue;
+    }
+    if (entry.name === "search_restaurants" && Array.isArray(r.restaurants)) {
+      const specificDishSearch =
+        hasMenuCall || hasSpecificDishSearchArgs(entry.arguments) || userAskedForDishes;
+      if (!specificDishSearch) {
+        // User only asked to display/list nearby restaurants — do NOT inject random menu items!
+        continue;
+      }
       for (const rest of r.restaurants as Array<{
         matching_dishes?: DishSummary[];
       }>) {
@@ -38,10 +86,36 @@ function extractDishesFromTrace(trace: ToolTraceEntry[]): DishSummary[] {
           }
         }
       }
-    }
-    if (Array.isArray(r.dishes)) {
+    } else if (Array.isArray(r.dishes) && (hasMenuCall || userAskedForDishes)) {
       for (const d of (r.dishes as DishSummary[]).slice(0, 6)) {
         if (d.safe !== false && !seen.has(d.id)) seen.set(d.id, d);
+      }
+    }
+  }
+  return [...seen.values()].slice(0, 6);
+}
+
+function extractRestaurantsFromTrace(
+  trace: ToolTraceEntry[],
+  hasDishCards: boolean
+): RestaurantSummary[] {
+  if (hasDishCards) return [];
+  const seen = new Map<string, RestaurantSummary>();
+  for (const entry of trace) {
+    if (
+      entry.isError ||
+      entry.name !== "search_restaurants" ||
+      !entry.result ||
+      typeof entry.result !== "object"
+    ) {
+      continue;
+    }
+    const r = entry.result as { restaurants?: RestaurantSummary[] };
+    if (Array.isArray(r.restaurants)) {
+      for (const rest of r.restaurants.slice(0, 6)) {
+        if (rest?.id && !seen.has(rest.id)) {
+          seen.set(rest.id, rest);
+        }
       }
     }
   }
@@ -141,20 +215,106 @@ type SpeechRecognitionLike = {
 };
 
 function cancelSpeechOutput() {
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+  if (typeof window !== "undefined") {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    window.dispatchEvent(new Event("twiggy-tts-end"));
+  }
+}
+
+function playWakeChime() {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [587.33, 880]; // D5 -> A5 gentle Genie chime
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.08);
+      gain.gain.setValueAtTime(0.08, now + i * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.08);
+      osc.stop(now + i * 0.08 + 0.17);
+    });
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 500);
+  } catch {
+    // ignore audio chime failures
+  }
+}
+
+function speakWakeAck(speechLocale: string, voiceReplies: boolean) {
+  playWakeChime();
+  if (!voiceReplies || typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return;
+  }
+  try {
     window.speechSynthesis.cancel();
+    window.speechSynthesis.resume();
+    const ackText =
+      speechLocale.startsWith("te")
+        ? "చెప్పండి, నేను వింటున్నాను!"
+        : speechLocale.startsWith("hi")
+          ? "जी हाँ, मैं सुन रही हूँ!"
+          : "Yes, I'm listening!";
+    const utter = new SpeechSynthesisUtterance(ackText);
+    const voices = window.speechSynthesis.getVoices();
+    const prefix = speechLocale.split("-")[0].toLowerCase();
+    const match =
+      voices.find((v) => v.lang.toLowerCase() === speechLocale.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ||
+      voices.find((v) => v.lang.toLowerCase() === "en-in");
+    if (match) {
+      utter.voice = match;
+      utter.lang = match.lang;
+    } else {
+      utter.text = "Yes, I'm listening!";
+      utter.lang = "en-IN";
+    }
+    let done = false;
+    const end = () => {
+      if (done) return;
+      done = true;
+      window.dispatchEvent(new Event("twiggy-tts-end"));
+    };
+    const t = window.setTimeout(end, 3000);
+    utter.onstart = () => window.dispatchEvent(new Event("twiggy-tts-start"));
+    utter.onend = () => {
+      window.clearTimeout(t);
+      end();
+    };
+    utter.onerror = () => {
+      window.clearTimeout(t);
+      end();
+    };
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore TTS ack error
   }
 }
 
 const WAKE_WORD_REGEX =
-  /\b(?:hello|helo|hlo|hey|hi)\s+(?:g[ei]+n+[iey]+|j[ei]+n+[iey]+|z[ei]+n+[iey]+|g[ei]+n+e|jeanie)\b/i;
+  /(?:\b(?:hello|helo|hlo|hey|hi|ok|okay)\s+(?:g[ei]+n+[iey]+|j[ei]+n+[iey]+|z[ei]+n+[iey]+|g[ei]+n+e|jeanie|jenny|gini|jini)\b|హలో\s*జీనీ|హే\s*జీనీ|हेलो\s*जिनी|हेलो\s*जीनी)/i;
 
 export function ChatView({
   messages,
   sending,
   activeToolName,
   preferredLanguage,
+  detectedLanguage,
   onChangeLanguage,
+  onTranscribeVoice,
   voiceReplies,
   onToggleVoiceReplies,
   usualChips,
@@ -170,7 +330,13 @@ export function ChatView({
   sending: boolean;
   activeToolName: string | null;
   preferredLanguage: string;
+  detectedLanguage?: string | null;
   onChangeLanguage: (lang: string, speechLocale: string) => void;
+  onTranscribeVoice?: (
+    audioBase64: string,
+    mimeType: string,
+    languageHint?: string
+  ) => Promise<{ transcript: string; detectedLanguage: string }>;
   voiceReplies: boolean;
   onToggleVoiceReplies: () => void;
   usualChips: string[];
@@ -189,14 +355,21 @@ export function ChatView({
   const [listening, setListening] = useState(false);
   const [wakeMode, setWakeMode] = useState(false);
   const [wakeCapturing, setWakeCapturing] = useState(false);
+  const [wakeAckBanner, setWakeAckBanner] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [pendingVoiceCmd, setPendingVoiceCmd] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const manualRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const manualRecorderRef = useRef<MediaRecorder | null>(null);
+  const manualStreamRef = useRef<MediaStream | null>(null);
   const wakeRecRef = useRef<SpeechRecognitionLike | null>(null);
   const wakeSilenceTimerRef = useRef<number | null>(null);
   const wakeCaptureTimeoutRef = useRef<number | null>(null);
+  const wakeAckTimerRef = useRef<number | null>(null);
   const ttsSpeakingRef = useRef(false);
+  const voiceRepliesRef = useRef(voiceReplies);
+  voiceRepliesRef.current = voiceReplies;
+  const speechLocaleRef = useRef("en-IN");
   const onSendRef = useRef(onSendMessage);
   onSendRef.current = onSendMessage;
   const sendingRef = useRef(sending);
@@ -219,6 +392,7 @@ export function ChatView({
   const currentLangMeta =
     CHAT_LANGUAGES.find((l) => l.code === preferredLanguage) ??
     CHAT_LANGUAGES[0];
+  speechLocaleRef.current = currentLangMeta.speech;
 
   useEffect(() => {
     const onTtsStart = () => {
@@ -235,7 +409,7 @@ export function ChatView({
     };
   }, []);
 
-  // Continuous "Hello Genie" wake-word listener when enabled
+  // Continuous "Hello Genie" wake-word listener when enabled (resets cleanly per command + watchdog recovery)
   useEffect(() => {
     if (!wakeMode) {
       if (wakeSilenceTimerRef.current) {
@@ -246,7 +420,12 @@ export function ChatView({
         window.clearTimeout(wakeCaptureTimeoutRef.current);
         wakeCaptureTimeoutRef.current = null;
       }
+      if (wakeAckTimerRef.current) {
+        window.clearTimeout(wakeAckTimerRef.current);
+        wakeAckTimerRef.current = null;
+      }
       setWakeCapturing(false);
+      setWakeAckBanner(false);
       try {
         wakeRecRef.current?.stop();
       } catch {
@@ -263,7 +442,7 @@ export function ChatView({
         .webkitSpeechRecognition;
     if (!SR) {
       setVoiceError(
-        'Hands-free "Hello Genie" requires Chrome or Edge Web Speech API.'
+        'Hands-free "Hello Genie" requires Chrome or Edge Web Speech API (or click the Mic button for any-language recording).'
       );
       setWakeMode(false);
       return;
@@ -274,6 +453,10 @@ export function ChatView({
     let activeCapture = false;
     let lastCommand = "";
     let processedIndex = 0;
+    let recRunning = false;
+    let lastRestartAt = Date.now();
+    let restartTimer: number | null = null;
+    let ackedCurrentWake = false;
 
     const clearTimers = () => {
       if (wakeSilenceTimerRef.current) {
@@ -284,17 +467,40 @@ export function ChatView({
         window.clearTimeout(wakeCaptureTimeoutRef.current);
         wakeCaptureTimeoutRef.current = null;
       }
+      if (wakeAckTimerRef.current) {
+        window.clearTimeout(wakeAckTimerRef.current);
+        wakeAckTimerRef.current = null;
+      }
     };
 
     const resetCapture = () => {
       clearTimers();
       activeCapture = false;
+      ackedCurrentWake = false;
       lastCommand = "";
       setWakeCapturing(false);
+      setWakeAckBanner(false);
+    };
+
+    const recycleSession = (delayMs = 140) => {
+      const curr = wakeRecRef.current;
+      wakeRecRef.current = null;
+      recRunning = false;
+      if (curr) {
+        try {
+          curr.stop();
+        } catch {
+          // ignore stop errors
+        }
+      }
+      if (restartTimer) window.clearTimeout(restartTimer);
+      restartTimer = window.setTimeout(() => {
+        if (!cancelled) startWakeRec();
+      }, delayMs);
     };
 
     const dispatchCapturedCommand = (cmd: string) => {
-      const cleaned = cmd.trim();
+      const cleaned = cmd.replace(WAKE_WORD_REGEX, "").trim();
       resetCapture();
       if (!cleaned) return;
       cancelSpeechOutput();
@@ -304,6 +510,8 @@ export function ChatView({
       } else {
         void onSendRef.current(cleaned);
       }
+      // Recycle SpeechRecognition immediately so buffer & cursor start completely fresh for next "Hello Genie"!
+      recycleSession(160);
     };
 
     const armInactivityTimeout = () => {
@@ -313,20 +521,24 @@ export function ChatView({
       wakeCaptureTimeoutRef.current = window.setTimeout(() => {
         if (activeCapture && !lastCommand.trim()) {
           resetCapture();
+          recycleSession(120);
         }
-      }, 10000);
+      }, 12000);
     };
 
     const startWakeRec = () => {
-      if (cancelled) return;
+      if (cancelled || recRunning) return;
+      lastRestartAt = Date.now();
       const rec = new SR() as SpeechRecognitionLike;
-      rec.lang = currentLangMeta.speech;
+      rec.lang = speechLocaleRef.current;
       rec.continuous = true;
       rec.interimResults = true;
       processedIndex = 0;
-      let restartDelay = 250;
+      let restartDelay = 200;
+      recRunning = true;
 
       rec.onresult = (ev) => {
+        lastRestartAt = Date.now();
         let transcript = "";
         for (let i = processedIndex; i < ev.results.length; i++) {
           transcript += " " + (ev.results[i]?.[0]?.transcript ?? "");
@@ -334,17 +546,11 @@ export function ChatView({
         transcript = transcript.trim();
         if (!transcript) return;
 
-        // Even if TTS is currently speaking, check the full buffer for "Hello Genie" barge-in
         if (!activeCapture) {
           const match = WAKE_WORD_REGEX.exec(transcript);
           if (!match) {
-            // Keep result cursor moving so stale non-wake noise never accumulates across minutes
-            if (
-              ev.results.length > 0 &&
-              ev.results[ev.results.length - 1]?.isFinal &&
-              !ttsSpeakingRef.current
-            ) {
-              // Keep at least the last finalized chunk in case "Hello" and "Genie" split across two results
+            if (ev.results.length > 0 && ev.results[ev.results.length - 1]?.isFinal) {
+              // Advance cursor past stale non-wake noise while keeping tail word in case "Hello"+"Genie" split
               processedIndex = Math.max(0, ev.results.length - 1);
             }
             return;
@@ -352,7 +558,10 @@ export function ChatView({
 
           cancelSpeechOutput();
           activeCapture = true;
+          ackedCurrentWake = false;
           setWakeCapturing(true);
+          setWakeAckBanner(false);
+          playWakeChime();
           armInactivityTimeout();
 
           const afterWake = transcript
@@ -360,17 +569,37 @@ export function ChatView({
             .replace(/^[\s,.:;!?-]+/, "");
           lastCommand = afterWake;
           setInput(afterWake);
+
+          // If user called ONLY "Hello Genie" without immediately stating a command, respond right away after 950ms!
+          if (!afterWake.trim()) {
+            wakeAckTimerRef.current = window.setTimeout(() => {
+              if (activeCapture && !lastCommand.trim() && !ackedCurrentWake) {
+                ackedCurrentWake = true;
+                setWakeAckBanner(true);
+                speakWakeAck(speechLocaleRef.current, voiceRepliesRef.current);
+              }
+            }, 950);
+          }
         } else {
-          // If wake word is repeated mid-stream, take everything after the latest match
-          const allMatches = [...transcript.matchAll(new RegExp(WAKE_WORD_REGEX.source, "gi"))];
+          const allMatches = [
+            ...transcript.matchAll(new RegExp(WAKE_WORD_REGEX.source, "gi")),
+          ];
           const lastMatch = allMatches[allMatches.length - 1];
-          const cmd = lastMatch && lastMatch.index !== undefined
-            ? transcript
-                .slice(lastMatch.index + lastMatch[0].length)
-                .replace(/^[\s,.:;!?-]+/, "")
-            : transcript;
-          lastCommand = cmd;
-          setInput(cmd);
+          const cmd =
+            lastMatch && lastMatch.index !== undefined
+              ? transcript
+                  .slice(lastMatch.index + lastMatch[0].length)
+                  .replace(/^[\s,.:;!?-]+/, "")
+              : transcript;
+          // Ignore Genie's own short wake confirmation if picked up by mic
+          if (!/^(yes i'?m listening|i'?m listening)$/i.test(cmd.trim())) {
+            lastCommand = cmd;
+            if (cmd.trim() && wakeAckTimerRef.current) {
+              window.clearTimeout(wakeAckTimerRef.current);
+              wakeAckTimerRef.current = null;
+            }
+            setInput(cmd);
+          }
         }
 
         if (activeCapture && lastCommand.trim()) {
@@ -378,7 +607,7 @@ export function ChatView({
             window.clearTimeout(wakeSilenceTimerRef.current);
           }
           const latestChunk = ev.results[ev.results.length - 1];
-          const delay = latestChunk?.isFinal ? 850 : 1450;
+          const delay = latestChunk?.isFinal ? 850 : 1400;
           wakeSilenceTimerRef.current = window.setTimeout(() => {
             processedIndex = ev.results.length;
             dispatchCapturedCommand(lastCommand);
@@ -393,20 +622,24 @@ export function ChatView({
             "Microphone access blocked. Allow microphone permission in your browser to use voice commands."
           );
           cancelled = true;
+          recRunning = false;
           setWakeMode(false);
           return;
         }
-        if (errCode === "network" || errCode === "aborted") {
-          restartDelay = 500;
+        if (errCode === "network" || errCode === "aborted" || errCode === "audio-capture") {
+          restartDelay = 450;
         }
       };
 
       rec.onend = () => {
+        recRunning = false;
         if (cancelled || wakeRecRef.current !== rec) return;
         if (activeCapture && lastCommand.trim()) {
           dispatchCapturedCommand(lastCommand);
+          return;
         }
-        window.setTimeout(() => {
+        if (restartTimer) window.clearTimeout(restartTimer);
+        restartTimer = window.setTimeout(() => {
           if (!cancelled) startWakeRec();
         }, restartDelay);
       };
@@ -415,40 +648,179 @@ export function ChatView({
       try {
         rec.start();
       } catch {
-        window.setTimeout(() => {
-          if (!cancelled && wakeRecRef.current === rec) startWakeRec();
-        }, 400);
+        recRunning = false;
+        if (restartTimer) window.clearTimeout(restartTimer);
+        restartTimer = window.setTimeout(() => {
+          if (!cancelled && wakeRecRef.current === rec) {
+            wakeRecRef.current = null;
+            startWakeRec();
+          }
+        }, 350);
       }
     };
 
     startWakeRec();
 
+    // Watchdog keep-alive: if Chrome silently stalls after TTS or idle timeout, revive Hello Genie automatically
+    const watchdogInterval = window.setInterval(() => {
+      if (cancelled) return;
+      if (!recRunning && !restartTimer && Date.now() - lastRestartAt > 1200) {
+        wakeRecRef.current = null;
+        startWakeRec();
+      }
+    }, 2500);
+
     return () => {
       cancelled = true;
+      window.clearInterval(watchdogInterval);
+      if (restartTimer) window.clearTimeout(restartTimer);
       clearTimers();
       const active = wakeRecRef.current;
       wakeRecRef.current = null;
+      recRunning = false;
       try {
         active?.stop();
       } catch {
         // ignore stop errors
       }
       setWakeCapturing(false);
+      setWakeAckBanner(false);
     };
   }, [wakeMode, currentLangMeta.speech]);
 
+  const stopManualAudioCapture = () => {
+    if (manualRecRef.current) {
+      try {
+        manualRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      manualRecRef.current = null;
+    }
+    if (manualRecorderRef.current && manualRecorderRef.current.state !== "inactive") {
+      try {
+        manualRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (manualStreamRef.current) {
+      manualStreamRef.current.getTracks().forEach((t) => t.stop());
+      manualStreamRef.current = null;
+    }
+  };
+
+  const startGeminiAudioMic = async () => {
+    if (
+      !onTranscribeVoice ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      manualStreamRef.current = stream;
+      const mimePrefs = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg",
+      ];
+      const mimeType =
+        mimePrefs.find((m) => MediaRecorder.isTypeSupported?.(m)) || "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      manualRecorderRef.current = recorder;
+      const chunks: Blob[] = [];
+      setListening(true);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const usedMime = recorder.mimeType || mimeType || "audio/webm";
+        manualRecorderRef.current = null;
+        if (manualStreamRef.current) {
+          manualStreamRef.current.getTracks().forEach((t) => t.stop());
+          manualStreamRef.current = null;
+        }
+        setListening(false);
+        if (!chunks.length) return;
+
+        const blob = new Blob(chunks, { type: usedMime });
+        const b64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const s = String(reader.result || "");
+            resolve(s.includes(",") ? s.split(",")[1] : s);
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+
+        try {
+          setInput("Detecting language & transcribing...");
+          const res = await onTranscribeVoice(b64, usedMime, preferredLanguage);
+          const cleaned = (res.transcript || "").replace(WAKE_WORD_REGEX, "").trim();
+          setInput("");
+          if (!cleaned) {
+            setVoiceError("Could not detect clear speech. Please try again.");
+            return;
+          }
+          if (sendingRef.current) {
+            setPendingVoiceCmd(cleaned);
+          } else {
+            void onSendRef.current(cleaned);
+          }
+        } catch (err) {
+          setInput("");
+          setVoiceError(
+            err instanceof Error
+              ? err.message
+              : "Could not transcribe voice audio."
+          );
+        }
+      };
+
+      recorder.start();
+      return true;
+    } catch (err) {
+      stopManualAudioCapture();
+      setListening(false);
+      setVoiceError(
+        err instanceof Error
+          ? `Microphone error: ${err.message}`
+          : "Microphone access denied."
+      );
+      return true;
+    }
+  };
+
   const handleVoiceInput = () => {
-    // Always stop ongoing Genie voice output when Mic is toggled
     cancelSpeechOutput();
     setVoiceError(null);
 
     if (listening) {
-      try {
-        manualRecRef.current?.stop();
-      } catch {
-        // ignore
-      }
+      stopManualAudioCapture();
       setListening(false);
+      return;
+    }
+
+    if (wakeMode) {
+      setWakeMode(false);
+    }
+
+    // When Auto (Any Language) is chosen & MediaRecorder + Gemini audio are available, use native multilingual audio recognition!
+    if (
+      preferredLanguage === "auto" &&
+      onTranscribeVoice &&
+      typeof MediaRecorder !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia)
+    ) {
+      void startGeminiAudioMic();
       return;
     }
 
@@ -458,12 +830,14 @@ export function ChatView({
       (window as unknown as { webkitSpeechRecognition?: new () => unknown })
         .webkitSpeechRecognition;
     if (!SR) {
-      setVoiceError("Voice input requires Chrome or Edge Web Speech API.");
+      void startGeminiAudioMic().then((started) => {
+        if (!started) {
+          setVoiceError(
+            "Voice input requires Chrome/Edge Web Speech API or browser microphone access."
+          );
+        }
+      });
       return;
-    }
-
-    if (wakeMode) {
-      setWakeMode(false);
     }
 
     const recognition = new SR() as SpeechRecognitionLike;
@@ -513,6 +887,11 @@ export function ChatView({
         setVoiceError(
           "Microphone access blocked. Allow microphone permission in browser settings."
         );
+        return;
+      }
+      // Graceful fallback to Gemini Audio recording if browser Speech API fails
+      if (!captured.trim() && (ev?.error === "network" || ev?.error === "language-not-supported")) {
+        void startGeminiAudioMic();
       }
     };
     recognition.onend = () => {
@@ -611,6 +990,11 @@ export function ChatView({
               </option>
             ))}
           </select>
+          {preferredLanguage === "auto" && (detectedLanguage || input.trim()) && (
+            <span className="text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold shrink-0">
+              Lang: {input.trim() ? detectTextLanguageAndLocale(input).language : detectedLanguage}
+            </span>
+          )}
         </div>
       </div>
 
@@ -641,7 +1025,7 @@ export function ChatView({
             </div>
           </div>
         ) : (
-          messages.map((m) => {
+          messages.map((m, idx) => {
             if (m.role === "system") {
               return (
                 <div
@@ -663,7 +1047,16 @@ export function ChatView({
               );
             }
 
-            const dishes = m.dishes ?? extractDishesFromTrace(m.toolTrace ?? []);
+            const prevUserMsg =
+              idx > 0 && messages[idx - 1]?.role === "user"
+                ? messages[idx - 1].content
+                : "";
+            const dishes =
+              m.dishes ?? extractDishesFromTrace(m.toolTrace ?? [], prevUserMsg);
+            const restaurants = extractRestaurantsFromTrace(
+              m.toolTrace ?? [],
+              dishes.length > 0
+            );
             const order = m.order as OrderView | null | undefined;
 
             return (
@@ -676,6 +1069,51 @@ export function ChatView({
                   <div className="rounded-2xl rounded-tl-xs bg-slate-50 border border-slate-200 px-3.5 sm:px-4 py-2.5 sm:py-3 text-sm text-slate-800 whitespace-pre-wrap break-words leading-relaxed">
                     {m.content || (m.streaming ? "Thinking..." : "")}
                   </div>
+
+                  {restaurants.length > 0 && !m.preview && !order && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {restaurants.map((rest) => (
+                        <div
+                          key={rest.id}
+                          className="rounded-xl border border-orange-100 bg-white p-3 flex items-center justify-between gap-2 shadow-2xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate flex items-center gap-1">
+                              <Store className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                              <span className="truncate">{rest.name}</span>
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {rest.cuisine}
+                            </p>
+                            <p className="text-[11px] text-slate-600 flex items-center gap-2 mt-1 flex-wrap">
+                              <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600">
+                                <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                                {rest.rating}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5">
+                                <MapPin className="w-3 h-3 text-slate-400" />
+                                {rest.distance_km} km
+                              </span>
+                              <span className="inline-flex items-center gap-0.5">
+                                <Clock className="w-3 h-3 text-slate-400" />
+                                {rest.eta_minutes}m
+                              </span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={sending}
+                            onClick={() =>
+                              void onSendMessage(`Show menu for ${rest.name}`)
+                            }
+                            className="shrink-0 px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-500 hover:text-white text-orange-700 border border-orange-200 text-[11px] font-semibold transition cursor-pointer"
+                          >
+                            View Menu
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {dishes.length > 0 && !m.preview && !order && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -777,10 +1215,14 @@ export function ChatView({
                 : pendingVoiceCmd
                   ? `Queued command: "${pendingVoiceCmd}"`
                   : listening
-                    ? "Mic active — speak your command now (auto-sends when done)"
-                    : wakeCapturing
-                      ? 'Heard "Hello Genie" — listening for your full command...'
-                      : 'Hands-free ready — say "Hello Genie" followed by your command'}
+                    ? preferredLanguage === "auto" && onTranscribeVoice
+                      ? "Recording in ANY language — click Mic again when finished speaking"
+                      : "Mic active — speak your command now (auto-sends when done)"
+                    : wakeAckBanner
+                      ? 'Yes, I\'m listening! Speak your command now...'
+                      : wakeCapturing
+                        ? 'Heard "Hello Genie" — listening for your full command...'
+                        : 'Hands-free ready — say "Hello Genie" followed by your command'}
             </span>
           </span>
           {voiceError && (

@@ -29,6 +29,7 @@ import {
 import { ProfileView } from "./components/ProfileView.tsx";
 import { RestaurantsView } from "./components/RestaurantsView.tsx";
 import { api, ApiError, getApiUrl, streamGenieChat } from "./lib/api.ts";
+import { detectTextLanguageAndLocale } from "./lib/language.ts";
 import type {
   CartView,
   ChatMessageItem,
@@ -80,6 +81,7 @@ export default function App() {
   const [preferredLanguage, setPreferredLanguage] = useState("auto");
   const [speechLocale, setSpeechLocale] = useState("en-IN");
   const [voiceReplies, setVoiceReplies] = useState(false);
+  const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
   const [usualChips, setUsualChips] = useState<string[]>([]);
   const [timePeriodLabel, setTimePeriodLabel] = useState("via /mcp");
   const [checkout, setCheckout] = useState<CheckoutPayload | null>(null);
@@ -232,6 +234,12 @@ export default function App() {
       window.speechSynthesis.cancel();
       window.dispatchEvent(new Event("twiggy-tts-end"));
     }
+    const clientLang = detectTextLanguageAndLocale(text);
+    if (preferredLanguage === "auto") {
+      setDetectedLanguage(clientLang.language);
+    } else {
+      setDetectedLanguage(preferredLanguage);
+    }
     setGlobalError(null);
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `asst-${Date.now()}`;
@@ -321,16 +329,36 @@ export default function App() {
           onDone(result) {
             setCart(result.cart);
             void api.getMultiCart(token).then(setMultiCart).catch(() => {});
+            if (result.detectedLanguage) {
+              setDetectedLanguage(result.detectedLanguage);
+            }
             if (voiceReplies && "speechSynthesis" in window && result.reply) {
               window.speechSynthesis.cancel();
-              // Keep utterance concise (<200 chars) + watchdog timer so Chrome never hangs without firing onend
+              window.speechSynthesis.resume();
+              // Keep utterance concise (<220 chars) + pick dynamic TTS voice/locale for reply script
               const cleanSpeech = result.reply
                 .replace(/[*_`#]/g, "")
                 .replace(/\s+/g, " ")
                 .trim()
                 .slice(0, 220);
+              const replyLangInfo = detectTextLanguageAndLocale(cleanSpeech);
+              const targetLocale =
+                preferredLanguage !== "auto"
+                  ? speechLocale
+                  : replyLangInfo.speechLocale;
               const utter = new SpeechSynthesisUtterance(cleanSpeech);
-              utter.lang = speechLocale;
+              const voices = window.speechSynthesis.getVoices();
+              const prefix = targetLocale.split("-")[0].toLowerCase();
+              const matchedVoice =
+                voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
+                voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ||
+                voices.find((v) => v.lang.toLowerCase() === "en-in");
+              if (matchedVoice) {
+                utter.voice = matchedVoice;
+                utter.lang = matchedVoice.lang;
+              } else {
+                utter.lang = "en-IN";
+              }
               let settled = false;
               const finishTts = () => {
                 if (settled) return;
@@ -921,9 +949,22 @@ export default function App() {
                 sending={sendingChat}
                 activeToolName={activeToolName}
                 preferredLanguage={preferredLanguage}
+                detectedLanguage={detectedLanguage}
                 onChangeLanguage={(lang, locale) => {
                   setPreferredLanguage(lang);
                   setSpeechLocale(locale);
+                  setDetectedLanguage(lang === "auto" ? null : lang);
+                }}
+                onTranscribeVoice={async (audioBase64, mimeType, languageHint) => {
+                  const res = await api.transcribeVoice(token, {
+                    audioBase64,
+                    mimeType,
+                    languageHint,
+                  });
+                  if (res.detectedLanguage) {
+                    setDetectedLanguage(res.detectedLanguage);
+                  }
+                  return res;
                 }}
                 voiceReplies={voiceReplies}
                 onToggleVoiceReplies={() => setVoiceReplies((v) => !v)}

@@ -227,6 +227,7 @@ export function ProfileView({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                placeholder="Enter a name"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               />
             </div>
