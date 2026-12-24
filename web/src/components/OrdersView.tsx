@@ -2,11 +2,11 @@ import { CheckCircle2, Clock, Package, XCircle } from "lucide-react";
 import type { OrderView } from "../types.ts";
 
 const TIMELINE_STEPS = [
-  "PLACED",
-  "ACCEPTED",
-  "PREPARING",
-  "OUT_FOR_DELIVERY",
-  "DELIVERED",
+  { key: "PLACED", short: "Placed", full: "PLACED" },
+  { key: "ACCEPTED", short: "Accepted", full: "ACCEPTED" },
+  { key: "PREPARING", short: "Prep", full: "PREPARING" },
+  { key: "OUT_FOR_DELIVERY", short: "On Way", full: "OUT FOR DELIVERY" },
+  { key: "DELIVERED", short: "Done", full: "DELIVERED" },
 ] as const;
 
 export function OrdersView({
@@ -64,25 +64,25 @@ export function OrdersView({
             const canCancel =
               order.status === "PLACED" || order.status === "ACCEPTED";
             const isCancelled = order.status === "CANCELLED";
-            const activeIndex = TIMELINE_STEPS.indexOf(
-              order.status as (typeof TIMELINE_STEPS)[number]
+            const activeIndex = TIMELINE_STEPS.findIndex(
+              (s) => s.key === order.status
             );
 
             return (
               <div
                 key={order.order_id}
-                className="bg-white rounded-2xl border border-orange-100 p-4 shadow-2xs space-y-3"
+                className="bg-white rounded-2xl border border-orange-100 p-3.5 sm:p-4 shadow-2xs space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-xs font-mono text-slate-500">
                       {order.order_number}
                     </p>
-                    <h4 className="font-bold text-slate-900">
+                    <h4 className="font-bold text-slate-900 break-words">
                       {order.restaurant.name} · ₹{order.total}
                     </h4>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span
                       className={`px-2.5 py-1 rounded-full text-xs font-bold ${
                         isCancelled
@@ -112,7 +112,7 @@ export function OrdersView({
                     {TIMELINE_STEPS.map((step, idx) => {
                       const done = activeIndex >= idx;
                       return (
-                        <div key={step} className="space-y-1">
+                        <div key={step.key} className="space-y-1 min-w-0">
                           <div
                             className={`h-1.5 rounded-full ${
                               done ? "bg-orange-500" : "bg-slate-200"
@@ -123,7 +123,8 @@ export function OrdersView({
                               done ? "text-orange-700" : "text-slate-400"
                             }`}
                           >
-                            {step.replace(/_/g, " ")}
+                            <span className="sm:hidden">{step.short}</span>
+                            <span className="hidden sm:inline">{step.full}</span>
                           </p>
                         </div>
                       );
@@ -133,23 +134,25 @@ export function OrdersView({
 
                 <div className="text-xs text-slate-600 space-y-1 pt-1 border-t border-slate-100">
                   {order.items.map((item) => (
-                    <div key={item.dish_id} className="flex justify-between">
-                      <span>
+                    <div key={item.dish_id} className="flex justify-between gap-2">
+                      <span className="min-w-0 break-words">
                         {item.quantity}× {item.dish_name}
                       </span>
-                      <span>₹{item.line_total}</span>
+                      <span className="shrink-0 font-medium">₹{item.line_total}</span>
                     </div>
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                  <span className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1">
+                  <span className="flex items-center gap-1 shrink-0">
                     <Clock className="w-3.5 h-3.5 text-orange-500" />
                     ETA: {order.eta_minutes} mins
                   </span>
-                  <span className="flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                    {order.history[order.history.length - 1]?.note}
+                  <span className="flex items-center gap-1 min-w-0">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span className="truncate">
+                      {order.history[order.history.length - 1]?.note}
+                    </span>
                   </span>
                 </div>
               </div>

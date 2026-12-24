@@ -39,17 +39,17 @@ export function ConfirmationCard({
 
   return (
     <div className="rounded-2xl border border-orange-200 bg-white shadow-sm overflow-hidden">
-      <div className="bg-orange-50/90 px-4 py-3 border-b border-orange-100 flex items-center justify-between gap-2">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-orange-700">
+      <div className="bg-orange-50/90 px-3.5 sm:px-4 py-3 border-b border-orange-100 flex items-start sm:items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wide text-orange-700">
             Order Confirmation Preview
           </p>
-          <p className="text-sm font-bold text-slate-900">
+          <p className="text-sm font-bold text-slate-900 break-words">
             {preview.restaurant.name} · {preview.restaurant.city}
           </p>
         </div>
         <div
-          className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full ${
+          className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${
             expired
               ? "bg-red-100 text-red-700"
               : "bg-white text-orange-700 border border-orange-200"
@@ -62,18 +62,18 @@ export function ConfirmationCard({
         </div>
       </div>
 
-      <div className="p-4 space-y-3">
+      <div className="p-3.5 sm:p-4 space-y-3">
         <div className="divide-y divide-slate-100 text-sm">
           {preview.itemised_bill.map((item) => (
             <div
               key={item.dish_id}
               className="py-1.5 flex items-center justify-between gap-2"
             >
-              <span className="text-slate-700">
+              <span className="text-slate-700 min-w-0 break-words">
                 <span className="font-semibold">{item.quantity}×</span>{" "}
                 {item.dish_name}
               </span>
-              <span className="font-medium text-slate-900">
+              <span className="font-medium text-slate-900 shrink-0">
                 ₹{item.line_total}
               </span>
             </div>
@@ -100,7 +100,7 @@ export function ConfirmationCard({
         )}
 
         {expired ? (
-          <div className="rounded-xl bg-red-50 border border-red-200 p-3 flex items-center justify-between gap-2 text-xs text-red-800">
+          <div className="rounded-xl bg-red-50 border border-red-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-red-800">
             <span className="flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               This confirmation expired. Refresh preview to place your order.
@@ -109,29 +109,29 @@ export function ConfirmationCard({
               type="button"
               onClick={() => void onRepreview()}
               disabled={busy}
-              className="px-3 py-1.5 rounded-lg bg-orange-500 text-white font-semibold hover:bg-orange-600 cursor-pointer"
+              className="px-3 py-2 sm:py-1.5 rounded-lg bg-orange-500 text-white font-semibold hover:bg-orange-600 cursor-pointer shrink-0 text-center"
             >
               Re-preview
             </button>
           </div>
         ) : preview.needs_extra_approval && !firstApprovalDone ? (
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
             <button
               type="button"
               onClick={() => setFirstApprovalDone(true)}
               disabled={busy}
-              className="flex-1 py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 py-2.5 sm:py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <CheckCircle2 className="w-4 h-4" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               Yes, Review Final Approval
             </button>
             <button
               type="button"
               onClick={onCancel}
               disabled={busy}
-              className="py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold flex items-center gap-1 cursor-pointer"
+              className="py-2.5 sm:py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold flex items-center justify-center gap-1 cursor-pointer"
             >
-              <XCircle className="w-4 h-4" />
+              <XCircle className="w-4 h-4 shrink-0" />
               Cancel
             </button>
           </div>
@@ -143,7 +143,7 @@ export function ConfirmationCard({
                 {preview.total} order.
               </p>
             )}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <button
                 type="button"
                 onClick={() =>
@@ -153,20 +153,20 @@ export function ConfirmationCard({
                   )
                 }
                 disabled={busy}
-                className="flex-1 py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2.5 sm:py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <CheckCircle2 className="w-4 h-4" />
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
                 {busy
                   ? "Preparing Checkout..."
                   : preview.needs_extra_approval
-                    ? "Confirm Extra Approval & Proceed to Pay"
+                    ? "Confirm Extra Approval & Pay"
                     : "Proceed to Payment"}
               </button>
               <button
                 type="button"
                 onClick={onCancel}
                 disabled={busy}
-                className="py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
+                className="py-2.5 sm:py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer text-center"
               >
                 Cancel
               </button>

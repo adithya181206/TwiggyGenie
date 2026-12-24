@@ -740,19 +740,19 @@ export default function App() {
 
   if (groupShareCode && (!token || !user)) {
     return (
-      <div className="min-h-screen bg-[#fffbf7] p-4 sm:p-6">
-        <div className="max-w-4xl mx-auto mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center">
+      <div className="min-h-[100dvh] bg-[#fffbf7] p-3 sm:p-6">
+        <div className="max-w-4xl mx-auto mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4" />
             </div>
-            <h1 className="text-base font-bold text-slate-900">
+            <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
               Twiggy Genie — Shared Group Order
             </h1>
           </div>
           <a
             href="/"
-            className="text-xs font-semibold text-orange-600 hover:underline"
+            className="text-xs font-semibold text-orange-600 hover:underline shrink-0"
           >
             Sign in as Host
           </a>
@@ -800,17 +800,17 @@ export default function App() {
       : (cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0);
 
   return (
-    <div className="h-screen flex flex-col bg-[#fffbf7]">
-      <header className="bg-white border-b border-orange-100 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-orange-500 text-white flex items-center justify-center shadow-xs">
-            <Sparkles className="w-5 h-5" />
+    <div className="h-[100dvh] flex flex-col bg-[#fffbf7] overflow-x-hidden">
+      <header className="bg-white border-b border-orange-100 px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-orange-500 text-white flex items-center justify-center shadow-xs shrink-0">
+            <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-          <div>
-            <h1 className="text-base font-bold text-slate-900 leading-tight">
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate">
               Twiggy Genie
             </h1>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-slate-500 truncate">
               {user.defaultAddress.city} ·{" "}
               <span className="uppercase font-semibold text-orange-600">
                 {user.profile.diet}
@@ -848,11 +848,11 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setCartOpen((v) => !v)}
-            className={`relative px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+            className={`relative px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
               cartItemCount > 0
                 ? "bg-orange-500 border-orange-500 text-white shadow-2xs"
                 : "bg-orange-50 border-orange-200 text-orange-700 hover:bg-orange-100"
@@ -875,11 +875,12 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("profile")}
-            className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+            className={`px-2 sm:px-2.5 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
               tab === "profile"
                 ? "bg-orange-500 border-orange-500 text-white"
                 : "border-slate-200 hover:border-orange-300 text-slate-700"
             }`}
+            title="Profile & Addresses"
           >
             <UserIcon
               className={`w-3.5 h-3.5 ${tab === "profile" ? "text-white" : "text-orange-500"}`}
@@ -890,7 +891,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleLogout}
-            className="p-2 rounded-xl border border-slate-200 hover:bg-red-50 hover:text-red-600 text-slate-500 cursor-pointer"
+            className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl border border-slate-200 hover:bg-red-50 hover:text-red-600 text-slate-500 cursor-pointer"
             title="Sign out"
           >
             <LogOut className="w-4 h-4" />
@@ -898,39 +899,13 @@ export default function App() {
         </div>
       </header>
 
-      {/* Mobile Nav */}
-      <div className="md:hidden flex items-center justify-around bg-white border-b border-orange-100 py-1.5 px-2 shrink-0">
-        {(
-          [
-            ["chat", "Chat", MessageSquare],
-            ["restaurants", "Browse", Store],
-            ["dineout", "Dineout", UtensilsCrossed],
-            ["orders", "Orders", Package],
-            ["group", "Circle", Users],
-            ["mcp", "MCP", Plug],
-          ] as const
-        ).map(([id, label, Icon]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
-              tab === id ? "bg-orange-100 text-orange-700" : "text-slate-600"
-            }`}
-          >
-            <Icon className="w-3.5 h-3.5" />
-            {label}
-          </button>
-        ))}
-      </div>
-
       {globalError && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2 text-xs text-red-700 flex items-center justify-between">
-          <span>{globalError}</span>
+        <div className="bg-red-50 border-b border-red-200 px-3 sm:px-4 py-2 text-xs text-red-700 flex items-center justify-between gap-2 shrink-0">
+          <span className="min-w-0 break-words">{globalError}</span>
           <button
             type="button"
             onClick={() => setGlobalError(null)}
-            className="font-bold underline cursor-pointer"
+            className="font-bold underline cursor-pointer shrink-0"
           >
             Dismiss
           </button>
@@ -938,7 +913,7 @@ export default function App() {
       )}
 
       <div className="flex-1 min-h-0 flex">
-        <main className="flex-1 min-w-0 p-3 sm:p-4 overflow-y-auto">
+        <main className="flex-1 min-w-0 p-2.5 sm:p-4 overflow-y-auto overflow-x-hidden">
           {tab === "chat" && (
             <div className="h-full max-w-4xl mx-auto">
               <ChatView
@@ -1117,6 +1092,44 @@ export default function App() {
 
       </div>
 
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden grid grid-cols-6 bg-white border-t border-orange-100 px-1 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] shrink-0 shadow-[0_-2px_10px_rgba(15,23,42,0.04)]"
+      >
+        {(
+          [
+            ["chat", "Chat", MessageSquare],
+            ["restaurants", "Browse", Store],
+            ["dineout", "Dineout", UtensilsCrossed],
+            ["orders", "Orders", Package],
+            ["group", "Circle", Users],
+            ["mcp", "MCP", Plug],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-semibold transition cursor-pointer ${
+              tab === id
+                ? "bg-orange-50 text-orange-600"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            <span className="relative">
+              <Icon className="w-4 h-4" />
+              {id === "orders" && orders.length > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 min-w-[14px] h-[14px] px-1 rounded-full bg-orange-500 text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                  {orders.length}
+                </span>
+              )}
+            </span>
+            <span className="truncate max-w-full">{label}</span>
+          </button>
+        ))}
+      </nav>
+
       {/* Slide-over Live Cart Drawer (closed until items added or Cart icon clicked) */}
       {cartOpen && (
         <div
@@ -1124,7 +1137,7 @@ export default function App() {
           onClick={() => setCartOpen(false)}
         >
           <div
-            className="w-80 sm:w-96 max-w-full h-full shadow-2xl"
+            className="w-full sm:w-96 max-w-[100vw] h-full shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <CartPanel

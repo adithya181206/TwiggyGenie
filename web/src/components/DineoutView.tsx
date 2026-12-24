@@ -238,8 +238,8 @@ export function DineoutView({ token }: { token: string }) {
 
     return (
       <div className="space-y-4 max-w-5xl mx-auto">
-        <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
+        <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -251,7 +251,7 @@ export function DineoutView({ token }: { token: string }) {
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to Dineout
             </button>
-            <h2 className="text-xl font-bold">
+            <h2 className="text-lg sm:text-xl font-bold break-words">
               Pre-Order Food · {preorderBooking.restaurant.name}
             </h2>
             <p className="text-xs text-orange-50">
@@ -271,16 +271,16 @@ export function DineoutView({ token }: { token: string }) {
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-orange-200 p-4 sm:p-5 shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+        <div className="bg-white rounded-2xl border border-orange-200 p-3.5 sm:p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 sm:top-2.5" />
               <input
                 type="text"
                 value={preorderSearch}
                 onChange={(e) => setPreorderSearch(e.target.value)}
                 placeholder={`Search ${preorderBooking.restaurant.name} menu...`}
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-base sm:text-sm"
               />
             </div>
             <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
@@ -371,16 +371,16 @@ export function DineoutView({ token }: { token: string }) {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
             <div className="text-sm font-bold text-slate-900">
               {selectedCount} dish{selectedCount === 1 ? "" : "es"} selected · Total:{" "}
               <span className="text-orange-600">₹{selectedTotal}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2">
               <button
                 type="button"
                 onClick={() => setPreorderBooking(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+                className="px-4 py-2.5 sm:py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer text-center"
               >
                 Skip for Now
               </button>
@@ -388,7 +388,7 @@ export function DineoutView({ token }: { token: string }) {
                 type="button"
                 disabled={preorderSaving}
                 onClick={() => void handleSavePreorder()}
-                className="px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Utensils className="w-3.5 h-3.5" />
                 {preorderSaving
@@ -408,10 +408,10 @@ export function DineoutView({ token }: { token: string }) {
   const renderBookingCard = (b: DineoutBooking) => (
     <div
       key={b.id}
-      className="rounded-xl border border-slate-200 p-3 flex items-start justify-between gap-2 text-xs bg-white"
+      className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 text-xs bg-white"
     >
-      <div className="space-y-1">
-        <div className="flex items-center gap-2">
+      <div className="space-y-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
           <span className="font-mono font-bold text-orange-600">
             {b.booking_code}
           </span>
@@ -430,7 +430,7 @@ export function DineoutView({ token }: { token: string }) {
           {b.booking_date} at {b.time_slot} · {b.party_size} guests
         </p>
         <p className="text-orange-700 font-semibold">{b.offer_label}</p>
-        <p className="text-slate-500">{b.dietary_notes}</p>
+        {b.dietary_notes && <p className="text-slate-500 break-words">{b.dietary_notes}</p>}
         {b.preorder_items && b.preorder_items.length > 0 && (
           <div className="mt-1.5 rounded-lg bg-orange-50 border border-orange-100 p-2 text-[11px] text-orange-900">
             <p className="font-bold">
@@ -445,11 +445,11 @@ export function DineoutView({ token }: { token: string }) {
         )}
       </div>
       {b.status === "CONFIRMED" && (
-        <div className="flex flex-col gap-1.5 shrink-0">
+        <div className="flex flex-row sm:flex-col gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={() => void openPreorderPicker(b)}
-            className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold flex items-center gap-1 cursor-pointer"
+            className="flex-1 sm:flex-initial px-3 py-2 sm:py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold flex items-center justify-center gap-1 cursor-pointer"
           >
             <Utensils className="w-3 h-3" />
             {b.preorder_items && b.preorder_items.length > 0
@@ -459,7 +459,7 @@ export function DineoutView({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => void handleCancelBooking(b.id)}
-            className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold flex items-center justify-center gap-1 cursor-pointer"
+            className="flex-1 sm:flex-initial px-3 py-2 sm:py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold flex items-center justify-center gap-1 cursor-pointer"
           >
             <XCircle className="w-3.5 h-3.5" />
             Cancel
@@ -470,14 +470,14 @@ export function DineoutView({ token }: { token: string }) {
   );
 
   return (
-    <div className="space-y-5 max-w-5xl mx-auto">
-      <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4 sm:space-y-5 max-w-5xl mx-auto">
+      <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-orange-100">
             <UtensilsCrossed className="w-4 h-4" />
             Twiggy Dineout
           </div>
-          <h2 className="text-xl font-bold mt-0.5">
+          <h2 className="text-lg sm:text-xl font-bold mt-0.5">
             Book Safe Tables & Exclusive Dining Deals
           </h2>
           <p className="text-xs text-orange-50 mt-1">
@@ -504,39 +504,39 @@ export function DineoutView({ token }: { token: string }) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 bg-white rounded-2xl border border-orange-100 p-2 shadow-2xs">
+      <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2 bg-white rounded-2xl border border-orange-100 p-1.5 sm:p-2 shadow-2xs">
         <button
           type="button"
           onClick={() => setDineoutTab("browse")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+          className={`px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition cursor-pointer text-center ${
             dineoutTab === "browse"
               ? "bg-orange-500 text-white shadow-xs"
               : "text-slate-600 hover:bg-orange-50"
           }`}
         >
-          Browse Tables ({venues.length})
+          Browse ({venues.length})
         </button>
         <button
           type="button"
           onClick={() => setDineoutTab("reserved")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+          className={`px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition cursor-pointer text-center ${
             dineoutTab === "reserved"
               ? "bg-orange-500 text-white shadow-xs"
               : "text-slate-600 hover:bg-orange-50"
           }`}
         >
-          Reserved Tables ({confirmedBookings.length})
+          Reserved ({confirmedBookings.length})
         </button>
         <button
           type="button"
           onClick={() => setDineoutTab("cancelled")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+          className={`px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition cursor-pointer text-center ${
             dineoutTab === "cancelled"
               ? "bg-orange-500 text-white shadow-xs"
               : "text-slate-600 hover:bg-orange-50"
           }`}
         >
-          Cancelled Tables ({cancelledBookings.length})
+          Cancelled ({cancelledBookings.length})
         </button>
       </div>
 
@@ -589,22 +589,22 @@ export function DineoutView({ token }: { token: string }) {
           e.preventDefault();
           void loadData();
         }}
-        className="bg-white rounded-2xl border border-orange-100 p-4 flex flex-wrap gap-2.5"
+        className="bg-white rounded-2xl border border-orange-100 p-3.5 sm:p-4 flex flex-col sm:flex-row gap-2.5"
       >
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 sm:top-2.5" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search Dineout restaurants or dishes..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-base sm:text-sm"
           />
         </div>
         <select
           value={cuisine}
           onChange={(e) => setCuisine(e.target.value)}
-          className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+          className="w-full sm:w-auto rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm bg-white"
         >
           <option value="">All Cuisines</option>
           {[
@@ -633,14 +633,14 @@ export function DineoutView({ token }: { token: string }) {
       {selectedVenue && (
         <form
           onSubmit={handleBook}
-          className="bg-white rounded-2xl border-2 border-orange-300 p-5 shadow-md space-y-4"
+          className="bg-white rounded-2xl border-2 border-orange-300 p-4 sm:p-5 shadow-md space-y-4"
         >
           <div className="flex items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">
                 {selectedVenue.offer_label}
               </span>
-              <h3 className="text-lg font-bold text-slate-900 mt-1">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-1">
                 Reserve Table at {selectedVenue.name}
               </h3>
               <p className="text-xs text-slate-500">
@@ -651,7 +651,7 @@ export function DineoutView({ token }: { token: string }) {
             <button
               type="button"
               onClick={() => setSelectedVenue(null)}
-              className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+              className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
             >
               Cancel
             </button>
@@ -665,7 +665,7 @@ export function DineoutView({ token }: { token: string }) {
               <select
                 value={partySize}
                 onChange={(e) => setPartySize(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm bg-white"
               >
                 {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
                   <option key={n} value={n}>
@@ -684,7 +684,7 @@ export function DineoutView({ token }: { token: string }) {
                 value={bookingDate}
                 onChange={(e) => setBookingDate(e.target.value)}
                 required
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm"
               />
             </div>
 
@@ -695,7 +695,7 @@ export function DineoutView({ token }: { token: string }) {
               <select
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm bg-white"
               >
                 {selectedVenue.available_slots.map((s) => (
                   <option key={s} value={s}>
@@ -715,7 +715,7 @@ export function DineoutView({ token }: { token: string }) {
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g. Window table, birthday dessert"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm"
             />
           </div>
 
@@ -779,7 +779,7 @@ export function DineoutView({ token }: { token: string }) {
                   setTimeSlot(v.available_slots[0] || "20:00");
                   setSuccessMsg(null);
                 }}
-                className="w-full py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2.5 sm:py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Users className="w-3.5 h-3.5" />
                 Book Table

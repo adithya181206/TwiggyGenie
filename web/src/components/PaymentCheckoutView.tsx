@@ -109,7 +109,7 @@ export function PaymentCheckoutView({
 
   if (receipt) {
     return (
-      <div className="max-w-lg mx-auto bg-white rounded-2xl border border-emerald-200 p-6 sm:p-8 shadow-sm text-center space-y-4">
+      <div className="max-w-lg mx-auto bg-white rounded-2xl border border-emerald-200 p-5 sm:p-8 shadow-sm text-center space-y-4">
         <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
           <CheckCircle2 className="w-8 h-8" />
         </div>
@@ -147,9 +147,9 @@ export function PaymentCheckoutView({
               </span>
             </div>
           )}
-          <div className="flex justify-between">
-            <span className="text-slate-500">Delivering To</span>
-            <span className="font-medium text-slate-800 text-right max-w-[220px] truncate">
+          <div className="flex justify-between gap-3">
+            <span className="text-slate-500 shrink-0">Delivering To</span>
+            <span className="font-medium text-slate-800 text-right min-w-0 truncate">
               {checkout.deliveryAddress}
             </span>
           </div>
@@ -178,17 +178,17 @@ export function PaymentCheckoutView({
       </button>
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-        <div className="lg:col-span-3 bg-white rounded-2xl border border-orange-100 p-5 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="lg:col-span-3 bg-white rounded-2xl border border-orange-100 p-4 sm:p-5 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">
                 Twiggy Pay Checkout
               </h2>
               <p className="text-xs text-slate-500">
                 Select a payment method to complete your order
               </p>
             </div>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
               <Lock className="w-3 h-3" />
               256-bit Secure
             </span>
@@ -228,13 +228,13 @@ export function PaymentCheckoutView({
           <form onSubmit={handlePay} className="space-y-4">
             {tab === "upi" && (
               <div className="space-y-3">
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                   {["Google Pay", "PhonePe", "Paytm"].map((app) => (
                     <button
                       key={app}
                       type="button"
                       onClick={() => setUpiApp(app)}
-                      className={`py-2 px-3 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      className={`py-2 px-1.5 sm:px-3 rounded-xl border text-xs font-semibold cursor-pointer truncate ${
                         upiApp === app
                           ? "border-orange-500 bg-orange-50 text-orange-700"
                           : "border-slate-200 text-slate-600"
@@ -254,7 +254,7 @@ export function PaymentCheckoutView({
                     onChange={(e) => setUpiId(e.target.value)}
                     placeholder="yourname@okaxis"
                     required
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-base sm:text-sm"
                   />
                 </div>
               </div>
@@ -271,7 +271,7 @@ export function PaymentCheckoutView({
                     value={cardNumber}
                     onChange={(e) => setCardNumber(e.target.value)}
                     required
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-mono"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-base sm:text-sm font-mono"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -284,7 +284,7 @@ export function PaymentCheckoutView({
                       value={cardExpiry}
                       onChange={(e) => setCardExpiry(e.target.value)}
                       required
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-base sm:text-sm"
                     />
                   </div>
                   <div>
@@ -297,7 +297,7 @@ export function PaymentCheckoutView({
                       value={cardCvv}
                       onChange={(e) => setCardCvv(e.target.value)}
                       required
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-base sm:text-sm"
                     />
                   </div>
                 </div>
@@ -310,7 +310,7 @@ export function PaymentCheckoutView({
                     value={cardName}
                     onChange={(e) => setCardName(e.target.value)}
                     required
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-base sm:text-sm"
                   />
                 </div>
               </div>
@@ -366,14 +366,14 @@ export function PaymentCheckoutView({
           </form>
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-orange-100 p-5 h-fit space-y-3">
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-orange-100 p-4 sm:p-5 h-fit space-y-3">
           <h3 className="text-sm font-bold text-slate-900">Bill Summary</h3>
           <div className="text-xs text-slate-500">
             <p className="font-semibold text-slate-800">
               {checkout.restaurantName}
             </p>
             <p>{checkout.city}</p>
-            <p className="mt-1 text-[11px]">
+            <p className="mt-1 text-[11px] break-words">
               Deliver to: {checkout.deliveryAddress}
             </p>
           </div>
@@ -381,14 +381,14 @@ export function PaymentCheckoutView({
           <div className="divide-y divide-slate-100 border-t border-slate-100 text-xs">
             {checkout.items.map((item, i) => (
               <div key={i} className="py-2 flex justify-between gap-2">
-                <div>
+                <div className="min-w-0 break-words">
                   <span className="font-semibold">{item.quantity}×</span>{" "}
                   {item.name}
                   {item.sublabel && (
                     <p className="text-[10px] text-slate-400">{item.sublabel}</p>
                   )}
                 </div>
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 shrink-0">
                   ₹{item.line_total}
                 </span>
               </div>

@@ -166,13 +166,13 @@ export function ProfileView({
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
-      <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center">
-            <UserIcon className="w-6 h-6" />
+      <div className="rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+            <UserIcon className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
-          <div>
-            <h2 className="text-xl font-bold">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold">
               Your Profile, Allergies & Addresses
             </h2>
             <p className="text-xs text-orange-50 mt-0.5">
@@ -208,10 +208,10 @@ export function ProfileView({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <form
           onSubmit={handleSaveProfile}
-          className="bg-white rounded-2xl border border-orange-100 p-5 shadow-2xs space-y-4"
+          className="bg-white rounded-2xl border border-orange-100 p-4 sm:p-5 shadow-2xs space-y-4"
         >
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <ShieldCheck className="w-5 h-5 text-orange-500" />
+            <ShieldCheck className="w-5 h-5 text-orange-500 shrink-0" />
             <h3 className="text-base font-bold text-slate-900">
               Personal Details & Dietary Shield
             </h3>
@@ -227,7 +227,7 @@ export function ProfileView({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               />
             </div>
 
@@ -240,7 +240,7 @@ export function ProfileView({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               />
             </div>
           </div>
@@ -253,7 +253,7 @@ export function ProfileView({
               <select
                 value={diet}
                 onChange={(e) => setDiet(e.target.value as DietType)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm bg-white"
               >
                 <option value="veg">Veg (Pure Vegetarian)</option>
                 <option value="jain">Jain (No Onion/Garlic/Root Veg)</option>
@@ -272,7 +272,7 @@ export function ProfileView({
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
                 placeholder="No soft limit"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm"
               />
             </div>
           </div>
@@ -306,12 +306,12 @@ export function ProfileView({
                 value={customAllergen}
                 onChange={(e) => setCustomAllergen(e.target.value)}
                 placeholder="Add synonym (e.g. cashew, milk, prawn, wheat)"
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs"
+                className="flex-1 min-w-0 rounded-xl border border-slate-200 px-3 py-1.5 text-base sm:text-xs"
               />
               <button
                 type="button"
                 onClick={handleAddCustomAllergen}
-                className="px-3 py-1.5 rounded-xl border border-orange-200 bg-orange-50 text-orange-700 text-xs font-semibold cursor-pointer"
+                className="px-3 py-1.5 rounded-xl border border-orange-200 bg-orange-50 text-orange-700 text-xs font-semibold cursor-pointer shrink-0"
               >
                 Add
               </button>
@@ -327,9 +327,9 @@ export function ProfileView({
           </button>
         </form>
 
-        <div className="bg-white rounded-2xl border border-orange-100 p-5 shadow-2xs space-y-4">
+        <div className="bg-white rounded-2xl border border-orange-100 p-4 sm:p-5 shadow-2xs space-y-4">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <MapPin className="w-5 h-5 text-orange-500" />
+            <MapPin className="w-5 h-5 text-orange-500 shrink-0" />
             <h3 className="text-base font-bold text-slate-900">
               Delivery Addresses ({savedAddresses.length})
             </h3>
@@ -339,7 +339,7 @@ export function ProfileView({
             {savedAddresses.map((addr) => (
               <div
                 key={addr.id}
-                className={`rounded-xl border p-3 flex items-start justify-between gap-2 text-xs ${
+                className={`rounded-xl border p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs ${
                   addr.isDefault
                     ? "border-orange-300 bg-orange-50/60"
                     : "border-slate-200 bg-white"
@@ -395,7 +395,7 @@ export function ProfileView({
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Add New Delivery Address
             </h4>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Label
@@ -406,7 +406,7 @@ export function ProfileView({
                   value={newLabel}
                   onChange={(e) => setNewLabel(e.target.value)}
                   placeholder="Home, Work, Hostel"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-xs"
                 />
               </div>
               <div>
@@ -416,7 +416,7 @@ export function ProfileView({
                 <select
                   value={newCity}
                   onChange={(e) => setNewCity(e.target.value as SupportedCity)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-xs bg-white"
                 >
                   {CITIES.map((c) => (
                     <option key={c} value={c}>
@@ -437,7 +437,7 @@ export function ProfileView({
                 value={newAddressLine}
                 onChange={(e) => setNewAddressLine(e.target.value)}
                 placeholder="Flat 402, Indiranagar 100ft Rd..."
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm"
               />
             </div>
             <button

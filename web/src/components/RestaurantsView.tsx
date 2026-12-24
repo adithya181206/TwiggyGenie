@@ -141,9 +141,9 @@ export function RestaurantsView({
 
     return (
       <div className="space-y-4">
-        <div className="bg-white rounded-2xl border border-orange-200 p-4 sm:p-5 shadow-sm space-y-4">
+        <div className="bg-white rounded-2xl border border-orange-200 p-3.5 sm:p-5 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div className="flex items-start gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-start gap-2.5 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => {
@@ -151,14 +151,14 @@ export function RestaurantsView({
                   setConflictPrompt(null);
                   setAddedNotice(null);
                 }}
-                className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-orange-50 hover:border-orange-300 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="self-start px-3 py-2 rounded-xl border border-slate-200 hover:bg-orange-50 hover:border-orange-300 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-4 h-4 text-orange-500" />
                 Back to Restaurants
               </button>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-lg font-bold text-slate-900">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900">
                     {selectedRest.name}
                   </h2>
                   {!selectedRest.open_now && (
@@ -179,7 +179,7 @@ export function RestaurantsView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200 px-3 py-1.5 rounded-xl cursor-pointer">
                 <input
                   type="checkbox"
@@ -207,13 +207,13 @@ export function RestaurantsView({
           </div>
 
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 sm:top-2.5" />
             <input
               type="text"
               value={menuSearch}
               onChange={(e) => setMenuSearch(e.target.value)}
               placeholder={`Search dishes inside ${selectedRest.name}...`}
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-base sm:text-sm"
             />
           </div>
 
@@ -284,17 +284,17 @@ export function RestaurantsView({
                 return (
                   <div
                     key={d.id}
-                    className={`rounded-xl border p-3.5 flex items-start justify-between gap-2 ${
+                    className={`rounded-xl border p-3 sm:p-3.5 flex items-start justify-between gap-2 ${
                       blocked
                         ? "bg-slate-50 border-slate-200 opacity-75"
                         : "bg-white border-orange-100"
                     }`}
                   >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-semibold text-slate-900">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="text-sm font-semibold text-slate-900 break-words">
                         {d.name}
                       </p>
-                      <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                      <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span className="font-bold text-slate-800">
                           ₹{d.price}
                         </span>
@@ -323,7 +323,7 @@ export function RestaurantsView({
                       type="button"
                       disabled={blocked}
                       onClick={() => void handleAdd(d)}
-                      className="shrink-0 px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      className="shrink-0 px-3 py-2 sm:py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       Add
@@ -340,7 +340,7 @@ export function RestaurantsView({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-orange-100 p-4 shadow-2xs space-y-3">
+      <div className="bg-white rounded-2xl border border-orange-100 p-3.5 sm:p-4 shadow-2xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-slate-900">
@@ -351,16 +351,18 @@ export function RestaurantsView({
               ordering to combine dishes from multiple kitchens.
             </p>
           </div>
-          <label className="flex items-center gap-2 text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200 px-3 py-1.5 rounded-xl cursor-pointer">
-            <input
-              type="checkbox"
-              checked={multiRestaurantMode}
-              onChange={(e) => onToggleMultiRestaurant(e.target.checked)}
-              className="accent-orange-500"
-            />
-            <Layers className="w-3.5 h-3.5" />
-            Order from Multiple Restaurants:{" "}
-            <span>{multiRestaurantMode ? "ON" : "OFF"}</span>
+          <label className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200 px-3 py-2 sm:py-1.5 rounded-xl cursor-pointer">
+            <span className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={multiRestaurantMode}
+                onChange={(e) => onToggleMultiRestaurant(e.target.checked)}
+                className="accent-orange-500"
+              />
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              Order from Multiple Restaurants
+            </span>
+            <span className="font-bold">{multiRestaurantMode ? "ON" : "OFF"}</span>
           </label>
         </div>
 
@@ -378,13 +380,13 @@ export function RestaurantsView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search dish, restaurant, or tag..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-base sm:text-sm"
             />
           </div>
           <select
             value={cuisine}
             onChange={(e) => setCuisine(e.target.value)}
-            className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm bg-white"
           >
             <option value="">All Cuisines</option>
             {CUISINES.filter(Boolean).map((c) => (
@@ -399,12 +401,12 @@ export function RestaurantsView({
             value={maxPrice}
             onChange={(e) => setMaxPrice(e.target.value)}
             placeholder="Max price (₹)"
-            className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm"
           />
           <select
             value={maxSpice}
             onChange={(e) => setMaxSpice(e.target.value)}
-            className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm bg-white"
           >
             <option value="">Any Spice</option>
             <option value="2">Mild (≤ 2)</option>
@@ -477,7 +479,7 @@ export function RestaurantsView({
                   </div>
                 </div>
 
-                <div className="mt-2 flex items-center gap-3 text-xs text-slate-500">
+                <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
                   <span className="flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5 text-orange-500" />
                     {r.eta_minutes} mins
@@ -492,7 +494,7 @@ export function RestaurantsView({
               <button
                 type="button"
                 onClick={() => void openMenu(r)}
-                className="w-full py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-bold border border-orange-200 transition cursor-pointer"
+                className="w-full py-2.5 sm:py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-bold border border-orange-200 transition cursor-pointer"
               >
                 Open Menu & Select Items
               </button>

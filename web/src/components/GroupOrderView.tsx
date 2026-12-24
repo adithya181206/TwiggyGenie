@@ -368,7 +368,7 @@ export function GroupOrderView({
           {token && (
             <form
               onSubmit={handleCreate}
-              className="bg-white rounded-2xl border border-orange-100 p-5 space-y-3 shadow-2xs"
+              className="bg-white rounded-2xl border border-orange-100 p-4 sm:p-5 space-y-3 shadow-2xs"
             >
               <div className="flex items-center gap-2">
                 <Users className="w-5 h-5 text-orange-500" />
@@ -385,7 +385,7 @@ export function GroupOrderView({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm"
                 placeholder="Team Smart Circle"
               />
               {cityRestaurants.length > 0 && (
@@ -396,7 +396,7 @@ export function GroupOrderView({
                   <select
                     value={createRestaurantId}
                     onChange={(e) => setCreateRestaurantId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-xs bg-white"
                   >
                     <option value="">Choose later inside Smart Circle</option>
                     {cityRestaurants.map((r) => (
@@ -451,7 +451,7 @@ export function GroupOrderView({
               e.preventDefault();
               if (shareInput.trim()) void loadGroup(shareInput.trim());
             }}
-            className="bg-white rounded-2xl border border-orange-100 p-5 space-y-3 shadow-2xs"
+            className="bg-white rounded-2xl border border-orange-100 p-4 sm:p-5 space-y-3 shadow-2xs"
           >
             <div className="flex items-center gap-2">
               <Link2 className="w-5 h-5 text-orange-500" />
@@ -468,7 +468,7 @@ export function GroupOrderView({
               value={shareInput}
               onChange={(e) => setShareInput(e.target.value)}
               placeholder="e.g. A1B2C3D4"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm uppercase"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm uppercase"
             />
             <button
               type="submit"
@@ -514,10 +514,10 @@ export function GroupOrderView({
 
       {group && (
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-orange-200 p-4 space-y-3">
+          <div className="bg-white rounded-2xl border border-orange-200 p-3.5 sm:p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 break-words">
                   {group.title}{" "}
                   <span className="text-xs font-mono text-orange-600">
                     #{group.share_code}
@@ -528,7 +528,7 @@ export function GroupOrderView({
                   <span className="font-semibold">{group.status}</span>
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => void loadGroup(group.share_code)}
@@ -580,7 +580,7 @@ export function GroupOrderView({
                     className="w-28 h-28 rounded-xl border border-orange-200 bg-white p-1.5 shrink-0"
                   />
                 )}
-                <div className="space-y-1.5 text-xs min-w-0 flex-1">
+                <div className="space-y-1.5 text-xs w-full min-w-0 flex-1">
                   <p className="font-bold text-slate-900 flex items-center gap-1.5">
                     <QrCode className="w-4 h-4 text-orange-500" />
                     Easy Join via QR Code or Direct Link
@@ -721,12 +721,12 @@ export function GroupOrderView({
                   value={joinName}
                   onChange={(e) => setJoinName(e.target.value)}
                   placeholder="Your name"
-                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm"
                 />
                 <select
                   value={joinDiet}
                   onChange={(e) => setJoinDiet(e.target.value as DietType)}
-                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm bg-white"
                 >
                   <option value="veg">Veg</option>
                   <option value="jain">Jain</option>
@@ -759,7 +759,7 @@ export function GroupOrderView({
               <button
                 type="submit"
                 disabled={loading}
-                className="px-4 py-2 rounded-xl bg-orange-500 text-white text-sm font-semibold cursor-pointer"
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl bg-orange-500 text-white text-sm font-semibold cursor-pointer"
               >
                 Join Smart Circle
               </button>
@@ -798,14 +798,14 @@ export function GroupOrderView({
               {(pickingRestaurant || !group.restaurant) && (
                 <div className="space-y-2.5 pt-2 border-t border-slate-100">
                   <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 sm:top-2.5" />
                       <input
                         type="text"
                         value={restQuery}
                         onChange={(e) => setRestQuery(e.target.value)}
                         placeholder={`Search favourite restaurant or cuisine in ${group.city}...`}
-                        className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                        className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-base sm:text-xs"
                       />
                     </div>
                     <button
@@ -815,7 +815,7 @@ export function GroupOrderView({
                           .listGroupRestaurants(group.share_code, restQuery)
                           .then((r) => setGroupRestaurants(r.restaurants))
                       }
-                      className="px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-semibold cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-semibold cursor-pointer shrink-0"
                     >
                       Find
                     </button>
@@ -879,14 +879,14 @@ export function GroupOrderView({
                     : "Safe Dishes for Everyone in Circle"}
                 </h4>
                 <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 sm:top-2.5" />
                     <input
                       type="text"
                       value={dishQuery}
                       onChange={(e) => setDishQuery(e.target.value)}
                       placeholder="Filter safe dishes..."
-                      className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-sm"
+                      className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-base sm:text-sm"
                     />
                   </div>
                   <button
@@ -896,7 +896,7 @@ export function GroupOrderView({
                         .searchGroupDishes(group.share_code, dishQuery)
                         .then((r) => setDishes(r.dishes))
                     }
-                    className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 text-xs font-semibold cursor-pointer shrink-0"
                   >
                     Search
                   </button>
@@ -963,15 +963,15 @@ export function GroupOrderView({
                         key={item.id}
                         className="flex items-center justify-between text-xs border-b border-slate-100 pb-2 gap-2"
                       >
-                        <div>
-                          <p className="font-semibold text-slate-900">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 break-words">
                             {item.quantity}× {item.dish_name}
                           </p>
                           <p className="text-slate-500">
                             Added by {item.participant_name}
                           </p>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 shrink-0">
                           {canEdit && (
                             <div className="flex items-center border border-orange-200 rounded-lg overflow-hidden">
                               <button
@@ -1043,9 +1043,9 @@ export function GroupOrderView({
                       return (
                         <div
                           key={p.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs bg-slate-50/70"
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs bg-slate-50/70"
                         >
-                          <div>
+                          <div className="min-w-0">
                             <p className="font-bold text-slate-900">
                               {p.display_name}
                             </p>
@@ -1057,7 +1057,7 @@ export function GroupOrderView({
                             </p>
                           </div>
                           {p.paid ? (
-                            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-700 font-bold">
+                            <span className="self-start sm:self-auto px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-700 font-bold">
                               Paid ✓
                             </span>
                           ) : (
@@ -1069,7 +1069,7 @@ export function GroupOrderView({
                                 !isMeOrHost
                               }
                               onClick={() => onProceedShareCheckout?.(group, p)}
-                              className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-bold cursor-pointer"
+                              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-bold cursor-pointer text-center"
                             >
                               {p.id === participantId
                                 ? `Pay My Share (₹${share})`

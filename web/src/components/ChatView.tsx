@@ -538,24 +538,24 @@ export function ChatView({
 
   return (
     <div className="flex flex-col h-full bg-white rounded-2xl border border-orange-100 shadow-xs overflow-hidden">
-      <div className="px-4 py-3 border-b border-orange-100 bg-orange-50/40 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-orange-500" />
-          <span className="text-sm font-bold text-slate-900">
+      <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-orange-100 bg-orange-50/40 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          <Sparkles className="w-4 h-4 text-orange-500 shrink-0" />
+          <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">
             Genie Ordering Assistant
           </span>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 font-semibold">
+          <span className="text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 font-semibold shrink-0">
             {timePeriodLabel}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => {
               cancelSpeechOutput();
               setWakeMode((v) => !v);
             }}
-            className={`text-xs font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 transition cursor-pointer ${
+            className={`text-[11px] sm:text-xs font-semibold px-2.5 py-1.5 sm:py-1 rounded-full border flex items-center gap-1 transition cursor-pointer ${
               wakeMode
                 ? wakeCapturing
                   ? "bg-emerald-600 text-white border-emerald-600 animate-pulse"
@@ -567,9 +567,9 @@ export function ChatView({
             <Mic className="w-3.5 h-3.5" />
             {wakeMode
               ? wakeCapturing
-                ? "Listening Command..."
+                ? "Listening..."
                 : '"Hello Genie": ON'
-              : '"Hello Genie" Mic'}
+              : '"Hello Genie"'}
           </button>
           <button
             type="button"
@@ -579,7 +579,7 @@ export function ChatView({
               }
               onToggleVoiceReplies();
             }}
-            className={`text-xs font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 transition cursor-pointer ${
+            className={`text-[11px] sm:text-xs font-semibold px-2.5 py-1.5 sm:py-1 rounded-full border flex items-center gap-1 transition cursor-pointer ${
               voiceReplies
                 ? "bg-orange-500 text-white border-orange-500"
                 : "bg-white text-slate-600 border-slate-200 hover:border-orange-300"
@@ -602,7 +602,7 @@ export function ChatView({
                 found?.speech ?? "en-IN"
               );
             }}
-            className="text-xs font-semibold px-2.5 py-1 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-orange-300 cursor-pointer"
+            className="text-[11px] sm:text-xs font-semibold px-2.5 py-1.5 sm:py-1 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-orange-300 cursor-pointer min-w-0 max-w-[165px] sm:max-w-none flex-1 sm:flex-initial"
             title="Chat & Voice Language"
           >
             {CHAT_LANGUAGES.map((l) => (
@@ -614,13 +614,13 @@ export function ChatView({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3 sm:space-y-4">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-8">
-            <div className="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center mb-3">
-              <Sparkles className="w-6 h-6" />
+          <div className="min-h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-4 sm:py-8 px-1">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center mb-3">
+              <Sparkles className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
-            <h3 className="text-base font-bold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               Ask Twiggy Genie what you’re craving
             </h3>
             <p className="text-xs text-slate-500 mt-1 mb-4">
@@ -633,7 +633,7 @@ export function ChatView({
                   key={p}
                   type="button"
                   onClick={() => void onSendMessage(p)}
-                  className="text-xs px-3 py-1.5 rounded-full bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 transition cursor-pointer"
+                  className="text-xs px-3 py-1.5 rounded-full bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 transition cursor-pointer leading-snug"
                 >
                   {p}
                 </button>
@@ -646,7 +646,7 @@ export function ChatView({
               return (
                 <div
                   key={m.id}
-                  className="mx-auto max-w-lg text-center text-xs bg-orange-50 border border-orange-200 text-orange-800 rounded-full px-3.5 py-1.5 font-medium"
+                  className="mx-auto max-w-lg text-center text-xs bg-orange-50 border border-orange-200 text-orange-800 rounded-2xl sm:rounded-full px-3.5 py-1.5 font-medium break-words"
                 >
                   {m.content}
                 </div>
@@ -656,7 +656,7 @@ export function ChatView({
             if (m.role === "user") {
               return (
                 <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-tr-xs bg-orange-500 text-white px-4 py-2.5 text-sm shadow-xs">
+                  <div className="max-w-[88%] sm:max-w-[75%] rounded-2xl rounded-tr-xs bg-orange-500 text-white px-3.5 sm:px-4 py-2 sm:py-2.5 text-sm shadow-xs break-words">
                     {m.content}
                   </div>
                 </div>
@@ -668,12 +668,12 @@ export function ChatView({
 
             return (
               <div key={m.id} className="flex justify-start">
-                <div className="max-w-[92%] sm:max-w-[82%] space-y-2.5">
+                <div className="max-w-[95%] sm:max-w-[82%] min-w-0 space-y-2.5">
                   {m.toolTrace && m.toolTrace.length > 0 && (
                     <ToolTraceAccordion trace={m.toolTrace} />
                   )}
 
-                  <div className="rounded-2xl rounded-tl-xs bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
+                  <div className="rounded-2xl rounded-tl-xs bg-slate-50 border border-slate-200 px-3.5 sm:px-4 py-2.5 sm:py-3 text-sm text-slate-800 whitespace-pre-wrap break-words leading-relaxed">
                     {m.content || (m.streaming ? "Thinking..." : "")}
                   </div>
 
@@ -703,7 +703,7 @@ export function ChatView({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void onQuickAddDish(d.id)}
-                            className="shrink-0 p-1.5 rounded-lg bg-orange-50 hover:bg-orange-500 hover:text-white text-orange-600 border border-orange-200 transition cursor-pointer"
+                            className="shrink-0 p-2 rounded-lg bg-orange-50 hover:bg-orange-500 hover:text-white text-orange-600 border border-orange-200 transition cursor-pointer"
                             title="Add to cart"
                           >
                             <Plus className="w-4 h-4" />
@@ -753,7 +753,7 @@ export function ChatView({
 
       {(wakeMode || listening || voiceError || pendingVoiceCmd) && (
         <div
-          className={`px-4 py-1.5 text-xs font-medium flex items-center justify-between border-t ${
+          className={`px-3 sm:px-4 py-1.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2 border-t ${
             voiceError
               ? "bg-red-50 border-red-200 text-red-700"
               : wakeCapturing || listening
@@ -761,9 +761,9 @@ export function ChatView({
                 : "bg-orange-50/70 border-orange-100 text-orange-800"
           }`}
         >
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 min-w-0">
             <span
-              className={`w-2 h-2 rounded-full ${
+              className={`w-2 h-2 rounded-full shrink-0 ${
                 voiceError
                   ? "bg-red-500"
                   : wakeCapturing || listening
@@ -771,21 +771,23 @@ export function ChatView({
                     : "bg-orange-500 animate-pulse"
               }`}
             />
-            {voiceError
-              ? voiceError
-              : pendingVoiceCmd
-                ? `Queued command: "${pendingVoiceCmd}"`
-                : listening
-                  ? "Mic active — speak your command now (auto-sends when done)"
-                  : wakeCapturing
-                    ? 'Heard "Hello Genie" — listening for your full command...'
-                    : 'Hands-free ready — say "Hello Genie" followed by your command'}
+            <span className="break-words">
+              {voiceError
+                ? voiceError
+                : pendingVoiceCmd
+                  ? `Queued command: "${pendingVoiceCmd}"`
+                  : listening
+                    ? "Mic active — speak your command now (auto-sends when done)"
+                    : wakeCapturing
+                      ? 'Heard "Hello Genie" — listening for your full command...'
+                      : 'Hands-free ready — say "Hello Genie" followed by your command'}
+            </span>
           </span>
           {voiceError && (
             <button
               type="button"
               onClick={() => setVoiceError(null)}
-              className="underline font-bold cursor-pointer"
+              className="underline font-bold cursor-pointer shrink-0"
             >
               Dismiss
             </button>
@@ -795,13 +797,13 @@ export function ChatView({
 
       <form
         onSubmit={handleSubmit}
-        className="p-3 border-t border-orange-100 bg-white flex items-center gap-2"
+        className="p-2.5 sm:p-3 border-t border-orange-100 bg-white flex items-center gap-1.5 sm:gap-2"
       >
         <button
           type="button"
           onClick={handleVoiceInput}
           disabled={sending}
-          className={`p-2.5 rounded-xl border transition cursor-pointer ${
+          className={`p-2.5 rounded-xl border transition cursor-pointer shrink-0 ${
             listening
               ? "bg-red-500 text-white border-red-500 animate-pulse"
               : "bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100"
@@ -821,15 +823,15 @@ export function ChatView({
           disabled={sending}
           placeholder={
             wakeCapturing
-              ? 'Heard "Hello Genie" — speak your full command...'
-              : 'Ask Genie in any language (English, Tenglish, हिंदी, తెలుగు...) or say "Hello Genie"'
+              ? 'Heard "Hello Genie" — speak now...'
+              : 'Ask Genie or say "Hello Genie"...'
           }
-          className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 disabled:bg-slate-50"
+          className="flex-1 min-w-0 rounded-xl border border-slate-200 px-3 sm:px-3.5 py-2 sm:py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 disabled:bg-slate-50"
         />
         <button
           type="submit"
           disabled={sending || !input.trim()}
-          className="px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-semibold text-sm flex items-center gap-1.5 transition cursor-pointer"
+          className="px-3.5 sm:px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-semibold text-sm flex items-center gap-1.5 transition cursor-pointer shrink-0"
         >
           <Send className="w-4 h-4" />
           <span className="hidden sm:inline">Send</span>
