@@ -109,7 +109,7 @@ Run end-to-end against `https://twiggy-genie-09to.onrender.com` using `gemini-2.
 | M3: Commerce API, Haversine ETA, cart, single-use confirmation, simulator | Done | Row-locked transactions (`FOR UPDATE`), restart recovery |
 | M4: Remote Streamable HTTP `/mcp` with 8 exact tools + input/output Zod schemas | Done | Tested on live Render URL with `@modelcontextprotocol/sdk` Client |
 | M5: Live Cloud Deployment (`Dockerfile` + `render.yaml`) | **Live** | Deployed at https://twiggy-genie-09to.onrender.com (`GET /api/health` 200) |
-| M6: Tests (`safety`, `auth`, `commerce`, `mcp`, `injection`, `dineout`, `bonuses`, `eval`) | Done | **10** test files (**31** tests passing); **40/40 (100%)** live evals pass |
+| M6: Tests (`safety`, `auth`, `commerce`, `mcp`, `injection`, `dineout`, `bonuses`, `eval`) | Done | **10** test files (**33** tests passing); **40/40 (100%)** live evals pass |
 | G1–G3: Genie agent (ordering strictly via `/mcp`), SSE streaming chat, React UI, Connect MCP | Done | Collapsible tool trace, collapsible Live Cart drawer, countdown card, extra approval, Twiggy Pay checkout |
 | Bonus 1: Multilingual, Hinglish & Tenglish support | Done | Auto language detection + selector (`Auto`, `English`, `Tenglish`, `Hindi/Hinglish`, `Telugu`, `Tamil`, `Kannada`, etc.) |
 | Bonus 2: Hands-free `"Hello Genie"` voice & TTS barge-in | Done | `"Hello Genie"` wake-word capture, immediate TTS interrupt on mic/new command, auto-execute spoken command |
@@ -130,7 +130,7 @@ npx @modelcontextprotocol/inspector
 4. Connect and invoke the 8 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
 ### Claude Desktop / Cursor
-Add to `claude_desktop_config.json` or `.cursor/mcp.json` (also copyable from the **Connect MCP** tab):
+Add to `claude_desktop_config.json` or `.cursor/mcp.json` (also copyable inside **Profile → About Twiggy Genie → Developer / Remote MCP**):
 ```json
 {
   "mcpServers": {

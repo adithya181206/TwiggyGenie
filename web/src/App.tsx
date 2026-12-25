@@ -3,7 +3,6 @@ import {
   LogOut,
   MessageSquare,
   Package,
-  Plug,
   ShoppingBag,
   Sparkles,
   Store,
@@ -14,7 +13,6 @@ import {
 import { AuthView } from "./components/AuthView.tsx";
 import { CartPanel } from "./components/CartDrawer.tsx";
 import { ChatView } from "./components/ChatView.tsx";
-import { ConnectMcpView } from "./components/ConnectMcpView.tsx";
 import { DineoutView } from "./components/DineoutView.tsx";
 import {
   GroupOrderView,
@@ -45,7 +43,6 @@ type TabId =
   | "dineout"
   | "orders"
   | "group"
-  | "mcp"
   | "profile"
   | "checkout";
 
@@ -83,7 +80,7 @@ export default function App() {
   const [voiceReplies, setVoiceReplies] = useState(false);
   const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
   const [usualChips, setUsualChips] = useState<string[]>([]);
-  const [timePeriodLabel, setTimePeriodLabel] = useState("via /mcp");
+  const [timePeriodLabel, setTimePeriodLabel] = useState("Ready");
   const [checkout, setCheckout] = useState<CheckoutPayload | null>(null);
   const [guestCheckout, setGuestCheckout] = useState<CheckoutPayload | null>(
     null
@@ -147,7 +144,7 @@ export default function App() {
           }
           if (ts.suggestions.length > 0) {
             chips.push(`Suggest ${ts.period} picks`);
-            setTimePeriodLabel(`${ts.period.toUpperCase()} · via /mcp`);
+            setTimePeriodLabel(`${ts.period.toUpperCase()} PICKS`);
           }
           setUsualChips(chips);
         }
@@ -862,7 +859,6 @@ export default function App() {
               ["dineout", "Dineout", UtensilsCrossed],
               ["orders", `Orders (${orders.length})`, Package],
               ["group", "Smart Circle", Users],
-              ["mcp", "Connect MCP", Plug],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -1128,12 +1124,6 @@ export default function App() {
               }}
             />
           )}
-
-          {tab === "mcp" && (
-            <div className="max-w-4xl mx-auto">
-              <ConnectMcpView token={token} />
-            </div>
-          )}
         </main>
 
       </div>
@@ -1141,7 +1131,7 @@ export default function App() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden grid grid-cols-6 bg-white border-t border-orange-100 px-1 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] shrink-0 shadow-[0_-2px_10px_rgba(15,23,42,0.04)]"
+        className="md:hidden grid grid-cols-5 bg-white border-t border-orange-100 px-1 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] shrink-0 shadow-[0_-2px_10px_rgba(15,23,42,0.04)]"
       >
         {(
           [
@@ -1150,7 +1140,6 @@ export default function App() {
             ["dineout", "Dineout", UtensilsCrossed],
             ["orders", "Orders", Package],
             ["group", "Circle", Users],
-            ["mcp", "MCP", Plug],
           ] as const
         ).map(([id, label, Icon]) => (
           <button

@@ -50,7 +50,7 @@ export function AuthView({
           <div>
             <h1 className="text-xl font-bold text-slate-900">Twiggy Genie</h1>
             <p className="text-xs text-slate-500">
-              AI Food Ordering over Remote MCP
+              AI Food Ordering & Safe Dining
             </p>
           </div>
         </div>

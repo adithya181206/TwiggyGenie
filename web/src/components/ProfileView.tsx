@@ -1,7 +1,11 @@
 import { useState } from "react";
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Info,
   MapPin,
+  Plug,
   Plus,
   ShieldCheck,
   Trash2,
@@ -9,6 +13,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api.ts";
 import type { DietType, SupportedCity, UserContext } from "../types.ts";
+import { ConnectMcpView } from "./ConnectMcpView.tsx";
 
 const CITIES: SupportedCity[] = [
   "Bengaluru",
@@ -57,6 +62,8 @@ export function ProfileView({
 
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
+  const [showMcpDetails, setShowMcpDetails] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
@@ -451,6 +458,82 @@ export function ProfileView({
             </button>
           </form>
         </div>
+      </div>
+
+      {/* About & Optional Developer MCP Section (hidden unless expanded) */}
+      <div className="bg-white rounded-2xl border border-orange-100 p-4 sm:p-5 shadow-2xs space-y-3">
+        <button
+          type="button"
+          onClick={() => {
+            setShowAbout((v) => !v);
+            if (showAbout) setShowMcpDetails(false);
+          }}
+          className="w-full flex items-center justify-between text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
+              <Info className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                About Twiggy Genie
+              </h3>
+              <p className="text-xs text-slate-500">
+                App details, safety engine & optional external assistant connection
+              </p>
+            </div>
+          </div>
+          {showAbout ? (
+            <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+          )}
+        </button>
+
+        {showAbout && (
+          <div className="pt-3 border-t border-slate-100 space-y-3 text-xs text-slate-600">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-xl bg-orange-50/50 border border-orange-100 p-3">
+                <p className="font-bold text-slate-900">6 Cities · 120 Kitchens</p>
+                <p className="mt-0.5 text-slate-500">
+                  Bengaluru, Mumbai, Delhi, Hyderabad, Chennai & Pune with real-time ETAs.
+                </p>
+              </div>
+              <div className="rounded-xl bg-orange-50/50 border border-orange-100 p-3">
+                <p className="font-bold text-slate-900">Allergen & Diet Shield</p>
+                <p className="mt-0.5 text-slate-500">
+                  Server-enforced dietary filters, allergen checks & ₹2,000 dual confirmation.
+                </p>
+              </div>
+              <div className="rounded-xl bg-orange-50/50 border border-orange-100 p-3">
+                <p className="font-bold text-slate-900">Dineout & Smart Circle</p>
+                <p className="mt-0.5 text-slate-500">
+                  Table reservations with pre-ordering & QR group ordering with split billing.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500">
+                Need to connect Claude Desktop, Cursor, or MCP Inspector?
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMcpDetails((v) => !v)}
+                className="px-3 py-1.5 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plug className="w-3.5 h-3.5" />
+                {showMcpDetails ? "Hide MCP Connection" : "Developer / Remote MCP"}
+              </button>
+            </div>
+
+            {showMcpDetails && (
+              <div className="pt-2">
+                <ConnectMcpView token={token} />
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
